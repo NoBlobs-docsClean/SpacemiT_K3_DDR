@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
 <!-- Copyright (C) 2026 Thalles Campagnani -->
 
-[← Previous: Flash, Build & Recovery](16-flash-build-and-recovery.md) | [Index](README.md#reading-order-and-contents) | [Next: Appendix: phypara Order →](appendix-phypara-order.md)
+[← Previous: Implementation & Bring-Up Guide](17-implementation-guide.md) | [Index](README.md#reading-order-and-contents) | [Next: Appendix: phypara Order →](appendix-phypara-order.md)
 
 # Appendix: LPDDR5 1D PMU Message Block Fields
 

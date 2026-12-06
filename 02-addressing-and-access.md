@@ -78,10 +78,10 @@ Host_MMIO_address = DPHY_BASE + 4 * host_dphy_index
 | `0x50000` | `0x00000000` | IMEM | Normal or quickboot PMU program (up to 64 KiB), transferred as halfwords |
 | `0x58000` | `0x80000000` | DMEM message block | `0xa0` useful message halfwords (`0x140` bytes); `0x200` halfwords (`0x400` bytes) reserved |
 | `0x580a0` | `0x80000140` | Message block padding | Reserved tail of the `0x200`-halfword message reservation (through `0x800003ff`) |
-| `0x58200` | `0x80000400` | `phypara` / parameter area | Full training: pre-training DMEM tables (`0x58200`–`0x584d1`). Quickboot: 5170 serialized `phypara` halfwords |
+| `0x58200` | `0x80000400` | `phypara` / pre-training DMEM area | Quickboot: 5170 serialized `phypara` halfwords (`0x58200`–`0x59631`). Full training: reference pre-training `.data` load range (`0x58200`–`0x584d1`) |
 | `0x584d2` | `0x800009a4` | Full-training DMEM clear start | Cleared by host through `0x5ffff` (`0x8000ffff`) before full training; available for firmware `.bss` and stack |
 | `0x59632` | `0x80002c64` | Quickboot pre-table zero fill | End of serialized `phypara` (`0x58000 + 0x200 + 5170`); zeroed by host up to `0x5aa00` |
-| `0x5aa00`–`0x5acc5` | `0x80005400`–`0x8000598b` | Quickboot additional DMEM | 1,420-byte (710-halfword) quickboot parameter and startup-script table (also quickboot `gp = 0x80005400`); remainder through `0x5ffff` is zeroed by host |
+| `0x5aa00`–`0x5acc5` | `0x80005400`–`0x8000598b` | Quickboot firmware `.data` window | Host loader decompression window (`1,420` bytes / `710` halfwords in the reference loader) for the quickboot firmware's initialized data; `[0x5acc6 .. 0x60000)` is zeroed by the host |
 | `0x60000` | `0x80010000` | DMEM limit / stack top | Upper limit of the 64 KiB DMEM window; initial ARC stack pointer (`sp = 0x80010000`, grows downward) |
 | `0xa0000` | *(via PHY CSRs)* | P-state SRAM | 16384-halfword resource; restoration is not active in the current flow |
 
@@ -113,7 +113,7 @@ This exact 2× index-to-ARC mapping is confirmed across multiple shared register
 |---|---|---|
 | `0x00000000`–`0x0000ffff` | PMU IMEM (64 KiB) | Reset vector at `0x0` branches to effective startup at `0x1fc` |
 | `0x80000000`–`0x8000013f` | Message block (320 bytes) | 16-bit `ldh`/`sth` for halfword fields; 8-bit `ldb`/`stb` for single-byte fields |
-| `0x80000400` (`0x58200`) | Host-supplied `phypara` / parameter base | Live input state populated by host SPL; must not be zeroed by firmware `.bss` startup |
+| `0x80000400` (`0x58200`) | Quickboot `phypara` stream / pre-training DMEM base | Quickboot: 5,170 serialized `phypara` halfwords (`0x80000400`–`0x80002c63`); Full training: pre-loaded through `0x800009a3` by the reference SPL (`training_table_54`) — keep independent firmware `.bss` at `0x80004000+` |
 | `0x800009a4`–`0x8000ffff` | Zeroed DMEM workspace (full training) | Cleared by host before PMU release; used for firmware `.bss`/globals (e.g. `0x80004000`) and downward stack |
 | `0x8000e000`–`0x8000e0ff` | Transient firmware-to-host message scratch | Host may consume/clear this range; do not use for persistent state |
 | `0x80010000` | Initial stack top | Stack grows downward |
@@ -152,9 +152,9 @@ Principal DPHY CSR groups:
 | `0x05` | `0x50000` / `0x58000` | `0x900a0000` / `0x900b0000` | Host-side IMEM (`0x50000`) and DMEM (`0x58000`) windows |
 | `0x07` | `0x70000` | `0x900e0000` | Maximum read latency (`MxRdLat`) registers |
 | `0x09` | `0x90000` | `0x90120000` | PHY/P-state configuration block (includes 1536-entry sequential segment at `0x9002e`) |
-| `0x0a` | `0xa0000` | `0x90140000` | P-state SRAM (16384 halfwords) |
+| `0x0a` | `0xa0000` | `0x90140000` | P-state SRAM (16384 halfwords; written only when multi-P-state `FCDfi0AcsmStart` / `FCDfi1AcsmStart` fields are non-zero during training, and unused in quickboot) |
 | `0x0c`, `0x0d` | `0xc0000`, `0xd0000` | `0x90180000`, `0x901a0000` | Mailbox (`0x0c0004`, `0x0c0032`–`0x0c0034`), clock enables (`0x0c0080`), status (`0x0c0086`), mux (`0x0d0000`), and PMU reset (`0x0d0099`) |
-| `0x11` | `0x110000` | `0x90220000` | Read-only/power-on default DQ mirror block (1,024 non-zero hardware power-on reset registers across 4 ranks × 9 lanes; never written by host tables or PMU firmware, and not part of `phypara`) |
+| `0x11` | `0x110000` | `0x90220000` | Odd-P-state DQ shadow bank (mirrors group `0x010000` across `4` dbytes × `9` lanes; serialized in `phypara` Segments `#22`–`#25`, `#31`, `#33`, `#35`, `#37`, `#58`, `#61`, `#64`, `#67`; selected when `Pstate[7] == 0` and `(Pstate & 1) == 1`, and inactive under the single even `Pstate = 0x30` reference profile) |
 | `0x12`, `0x13`, `0x19` | `0x120000`, `0x130000`, `0x190000` | `0x90240000`, `0x90260000`, `0x90320000` | Secondary/mirror PHY control, CA, and lanes 8–9 extension blocks |
 
 Within the DQ block (`group = 0x01`, base `0x10000`), not every offset is replicated across all 9 lanes:
@@ -172,6 +172,22 @@ arc_address = base_constant | (rank << 13) | (lane << 9) | (offset << 1)
 ```
 
 Hardware CSR family base constants include `0x90020000`, `0x90020158`, `0x9002016e`, `0x9003e000`, `0x9003e126`, `0x90040000`, `0x90060002`, and `0x9007e002`. An implementation must preserve bitwise OR composition so that selector bits never carry into adjacent address fields.
+
+### Measured physical mapping from `(controller, dbyte, lane)` to CPU 64-bit words
+
+**Observation.** Each LPDDR5 controller interfaces to a 32-bit physical DQ bus (`4` dbytes × `8` DQ pins = `32` DQ pins: `dbyte 0..1` on Channel A, `dbyte 2..3` on Channel B, plus `1` DBI/DMI pin per dbyte; `dbyte 4..7` CSRs read `0x0000` and are unpopulated). Perturbing individual per-lane read-eye delay CSRs with isolated single-UI (`0 -> 1 -> 0`) cache-line pulses across both controllers and ranks on the reference board establishes the complete **64-of-64-bit** physical mapping for a 64-bit CPU load:
+
+| Hardware selector / register | Values | Measured physical mapping in a 64-bit CPU word |
+|---|---|---|
+| Physical address **bit 8** (`addr & 0x100`) | `0` / `0x100` | Selects **Controller 0** (`DPHY0`, `bit 8 == 0`) vs. **Controller 1** (`DPHY1`, `bit 8 == 1`) |
+| Group `0x01` **`dbyte` nibble** (`(i >> 12) & 0xF`) | `0..3` | Selects byte slice `d` within each 32-bit DDR beat (`d = 0..1` on ChA, `d = 2..3` on ChB) |
+| Group `0x01` **`lane` nibble** (`(i >> 8) & 0xF`) | `0..7` | Selects bit `lane` within byte `d` |
+| Group `0x01` **`lane = 8`** | `8` | **DBI / DMI** slice (does not map to a payload bit when DBI is disabled) |
+| **`CSR[0x01<dbyte><lane>4e]`** | `d = 0..3`, `l = 0..7` | **Even DQS beat (Beat 0, bytes `0..3`)** → CPU word **bit `8 * d + l`** (`bits 0..31`) |
+| **`CSR[0x01<dbyte><lane>4f]`** | `d = 0..3`, `l = 0..7` | **Odd DQS beat (Beat 1, bytes `4..7`)** → CPU word **bit `32 + 8 * d + l`** (`bits 32..63`) |
+| Upper rank address (`+4 GiB` / `+8 GiB`) | Rank 0 / Rank 1 | **Identical bit mapping** (`0..63`): both ranks share the same physical 32-bit DQ pins per controller |
+
+*(Note: testing with an all-ones steady pattern `0xffffffffffffffff` hides the odd DQS beat on `0x4f` because Beat 0 already holds the DQ line high entering Beat 1 [`1 -> 1`]; isolating Beat 0 with `0x00000000ffffffff` and Beat 1 with `0xffffffff00000000` inside a zeroed 64-byte cache line exposes every single bit `0..63` cleanly.)*
 
 ## Host PMU control, MemReset, and auxiliary CSRs
 

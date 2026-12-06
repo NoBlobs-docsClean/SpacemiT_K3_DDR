@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
 <!-- Copyright (C) 2026 Thalles Campagnani -->
 
-[← Previous: Open Questions & Gaps](15-open-questions.md) | [Index](README.md#reading-order-and-contents) | [Next: Appendix: Message Block Fields →](appendix-message-block-fields.md)
+[← Previous: Open Questions & Gaps](15-open-questions.md) | [Index](README.md#reading-order-and-contents) | [Next: Implementation & Bring-Up Guide →](17-implementation-guide.md)
 
 # Flash, build, and recovery
 
@@ -60,6 +60,8 @@ Key generated artifacts:
 - `u-boot-env-default.bin` — default environment image;
 - `u-boot.itb` — later-stage FIT image (do **not** flash over the EDK2 `uboot` partition on UEFI systems).
 
+*(Note: on newer Linux hosts with OpenSSL >= 3/4 where host tool `tools/mkimage` fails to link deprecated `ENGINE_*` symbols during a full U-Boot build, building `spl/u-boot-spl.bin` and running `python3 tools/build_binary_file.py -c board/spacemit/k3/configs/fsbl.json -o FSBL.bin` directly still produces a complete, BootROM-valid signed `FSBL.bin`.)*
+
 ---
 
 ## Building independent ARC/PMU firmware safely
@@ -71,8 +73,8 @@ When compiling independent PMU firmware for the embedded ARCv2 EM core, enforce 
 3. **Startup and linker layout**:
    - Place the reset branch at `0x0` targeting effective startup at **`0x1fc`**.
    - Set initial stack top to `0x80010000`.
-   - Keep `.bss` at **`0x80004000`** so startup zeroing never overwrites host-supplied `phypara` data at `0x80000400` (including ODT settings at `0x80000424`).
-4. **Hardware arithmetic libcall overrides**: Compile the translation unit that overrides `__muldi3`, `__udivsi3`, and `__divsi3` (using hardware `mpymu`/`mpyu`/`divu` instructions) **without `-flto`** so LTO cannot discard the global replacements.
+   - Keep `.bss` at **`0x80004000`** so startup zeroing never overwrites host-supplied `phypara` data at `0x80000400` .
+4. **Hardware arithmetic libcall overrides and IPA-CP control**: Compile the translation unit that overrides `__muldi3`, `__udivsi3`, and `__divsi3` (using hardware `mpymu`/`mpyu`/`divu` instructions) **without `-flto`** so LTO cannot discard the global replacements. When linking multi-function or section-placed firmware units with GCC 15+, pass `-fno-ipa-cp -fno-ipa-cp-clone` alongside `-Os` if interprocedural constant propagation would emit unwanted `.constprop` clones across explicit linker sections.
 5. **Post-link verification**: Audit the linked ELF before packaging:
    ```sh
    arc-elf32-objdump -d firmware.elf | grep -E '\br(1[6-9]|2[0-5])\b'
@@ -86,7 +88,7 @@ ARC_CC=arc-elf32-gcc
 
 # Compile firmware sources with -mrf16, hardware multiply/divide, and -mno-sdata
 "$ARC_CC" -std=gnu23 -mcpu=em -mrf16 -mmpy-option=wlh5 -mdiv-rem -mno-sdata \
-  -mlittle-endian -Os -flto \
+  -mlittle-endian -Os -flto -fno-ipa-cp -fno-ipa-cp-clone \
   -ffreestanding -fno-builtin -ffunction-sections -fdata-sections \
   -c firmware_main.c -o firmware_main.o
 

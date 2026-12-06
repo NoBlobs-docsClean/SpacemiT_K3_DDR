@@ -67,9 +67,13 @@ By transferring only **interface facts, hardware constraints, memory maps, data 
 | [14-validation-and-current-status.md](14-validation-and-current-status.md) | Validation & Measurements | Reference platform benchmarks, boot timings, validation matrix, and safe observation rules |
 | [15-open-questions.md](15-open-questions.md) | Open Questions & Gaps | Unresolved hardware, protocol, calibration, and validation questions |
 | [16-flash-build-and-recovery.md](16-flash-build-and-recovery.md) | Flash, Build & Recovery | Unsigned vs. signed boot chains, ARC/SPL build flags, SPI NOR flashing, and FDL recovery |
+| [17-implementation-guide.md](17-implementation-guide.md) | Implementation & Bring-Up Guide | Modular host/ARC firmware architecture, linker script, safe CSR/RTC/libcall primitives, and M0–M7 bring-up roadmap |
 | [appendix-message-block-fields.md](appendix-message-block-fields.md) | Appendix: Message Block Fields | Complete 293-field catalog (offsets `0x000`–`0x13f`, CSR indices, types, directions) |
-| [appendix-phypara-order.md](appendix-phypara-order.md) | Appendix: `phypara` Order | Exact 69-segment, 5170-halfword serialization table |
+| [appendix-phypara-order.md](appendix-phypara-order.md) | Appendix: `phypara` Order | Exact 69-segment, 5170-halfword serialization table and quickboot 3-pass boundaries |
 | [appendix-streaming-catalog.md](appendix-streaming-catalog.md) | Appendix: Streaming Catalog | Catalog of 124 observed streaming message IDs, payload lengths, and trace examples |
+| [appendix-acsm-encoding.md](appendix-acsm-encoding.md) | Appendix: ACSM Encoding | LPDDR5 `CA[6:0]` command table, 8-halfword packet layout, `S0..S7` SRAM packing, and hardware-verified packets |
+| [appendix-phy-csr-reference.md](appendix-phy-csr-reference.md) | Appendix: PHY CSR Reference | Consolidated register quick reference across groups `0x00`–`0x0d` with ARC addresses, 6400 MT/s transitions, and `phypara` passes |
+| [appendix-ddrc-timings.md](appendix-ddrc-timings.md) | Appendix: DDRC Timings | Complete 47-register × 4-topology DDRC timing tables, control/DFI registers, and frequency conversion formulas |
 | [appendix-reference-envelope.md](appendix-reference-envelope.md) | Appendix: Reference Envelope (SPI) | Complete 6400 MT/s factory SPI `DDRT` header, message block, `phypara` (5170), and ACSM (4096) dumps (`0x020011 = 0x000f`) |
 | [appendix-reference-envelope-fdl.md](appendix-reference-envelope-fdl.md) | Appendix: Reference Envelopes (USB/FDL) | Index and complete `DDRT` dumps for all 9 clean `60 Ω` RX ODT USB/FDL full-training runs (`E1`–`E3`, `G1`–`G3`, `K1`–`K3`; `0x020011 = 0x006f`) |
 

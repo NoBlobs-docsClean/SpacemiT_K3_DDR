@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
 <!-- Copyright (C) 2026 Thalles Campagnani -->
 
-[← Previous: Appendix: phypara Order](appendix-phypara-order.md) | [Index](README.md#reading-order-and-contents) | [Next: Appendix: Reference Envelope →](appendix-reference-envelope.md)
+[← Previous: Appendix: phypara Order](appendix-phypara-order.md) | [Index](README.md#reading-order-and-contents) | [Next: Appendix: ACSM Encoding →](appendix-acsm-encoding.md)
 
 # Appendix: PMU Streaming Message Catalog
 
@@ -227,9 +227,9 @@ The following properties are visible on the wire; they still do not constitute f
 - `0x0119` correlates with CSR `0x90060002`; `0x0112`–`0x0123` appear as one contiguous group in the trace.
 - `0x01e0` (`len=6`) and `0x01e9` (`len=1`) follow `0x01de`; the `0x01e0` example includes `0x1900` (6400 decimal) and `0x125f`.
 - `0x01d7`, `0x01d9`, `0x01db`, `0x01dd` (`len=29`) and `0x014b`, `0x014d` (`len=15`) are long block dumps.
-- `0x0076` (`len=4`) and `0x0077` (`len=3`), emitted only when `Train2DMisc[0] = 1` and `HdtCtrl = 0x05` (and therefore absent from the default `Train2DMisc = 0x0004` 124-ID capture above):
-  - `0x00760004 <ctrl> <rank> <sub> <lane>` introduces one 2D eye contour (`<ctrl> = 0..1`, `<rank> = 0..3`, `<sub> = 0..17`, `<lane> = 0..8`);
-  - 64 consecutive `0x00770003 <left_edge> <right_edge> <vref_step>` messages follow (`<vref_step> = 0..63`), reporting the horizontal passing delay-tap bounds `[left_edge, right_edge]` at each VREF step (`0x42, 0x42` when closed). Across two controllers on the reference 6400 MT/s board, enabling `Train2DMisc[0] = 1` emits 1,296 `0x0076` headers and 82,944 `0x0077` row slices.
+- `0x0076` (`len=4`), `0x0077` (`len=3`), and `0x0078` (`len=3`), emitted only when `Train2DMisc[0] = 1` and `HdtCtrl = 0x05` (preceded by stage banners `0x006d0000` for `RdDQS` or `0x00730000` for `WrDq` and channel header `0x00740005`, and absent from the default `Train2DMisc = 0x0004` 124-ID capture above):
+  - `0x00760004 <pstate> <rank> <dbyte> <lane>` introduces one 2D eye contour (`<pstate> = 0`, `<rank> = 0..1`, `<dbyte> = 0..3` [`0..1` on ChA, `2..3` on ChB], `<lane> = 0..8`);
+  - 64 consecutive `0x00770003 <left_edge> <right_edge> <vref_step>` messages follow (`<vref_step> = 0..63`), reporting horizontal passing delay-tap bounds `[left_edge, right_edge]` (`127, 0` when `right_edge - left_edge < 5`), closed by `0x00780003 <vref_seed> <vref_row_opt> <delay_opt>`. Across two controllers on the reference 6400 MT/s board, enabling `Train2DMisc[0] = 1` emits `2 × 9 × 72 = 1,296` `0x0076`/`0x0078` contour blocks (`8` `RdDQS` + `1` `WrDq` sets per controller) and 82,944 `0x0077` row slices.
 
 ## Hypotheses (not established facts)
 

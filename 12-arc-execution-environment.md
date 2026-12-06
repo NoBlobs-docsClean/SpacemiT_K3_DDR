@@ -63,37 +63,27 @@ This low DMEM region is **live input and runtime state**, not zero-initialized s
 | Region / Purpose | Host DPHY Index | ARC Address | Contract |
 |---|---|---|---|
 | Message block (`0x140` bytes active, `0x400` reserved) | `0x58000`–`0x5809f` (`0x581ff`) | `0x80000000`–`0x8000013f` (`0x800003ff`) | Host input parameters and PMU output fields |
-| Host-provided `phypara` / parameter area | `0x58200`–`0x584d1` (full) / `0x58200`–`0x59631` (QB) | **`0x80000400`–`0x800009a3`** (full) / `0x80000400`–`0x80002c63` (QB) | Live configuration written by SPL plus PMU runtime state; **must not be zeroed** by startup |
-| Quickboot extra DMEM parameter table | `0x5aa00`–`0x5acc5` | `0x80005400`–`0x8000598b` | 1,420-byte (710-halfword, `491` non-zero) quickboot table; quickboot sets `gp = 0x80005400` (`[gp, 0x78] = 0x80000400` points to `phypara`) |
+| Host-provided `phypara` / pre-training `.data` area | `0x58200`–`0x584d1` (full) / `0x58200`–`0x59631` (QB) | **`0x80000400`–`0x800009a3`** (full) / `0x80000400`–`0x80002c63` (QB) | Quickboot: 5,170 serialized `phypara` halfwords read by the PMU. Full training: static `.data` load range in the reference SPL (`training_table_54`); **must not be overwritten** if sharing the reference SPL loader |
+| Quickboot firmware `.data` load window | `0x5aa00`–`0x5acc5` | `0x80005400`–`0x8000598b` | Host loader decompression window (`1,420` bytes / `710` halfwords in the reference loader) for the quickboot firmware's own initialized `.data`; `[0x59632..0x5aa00)` and `[0x5acc6..0x60000)` are zeroed by the host |
 | Independent firmware `.bss` / globals (recommended placement) | `0x5a000`+ | **`0x80004000`+** | Safe region for zero-initialized compiler `.bss` and static state |
 | Transient firmware/host scratch | `0x5f000`–`0x5f07f` | `0x8000e000`–`0x8000e0ff` | Read and cleared by host SPL; not persistent across phases |
 | Initial stack top | `0x60000` | `0x80010000` | Grows downward |
 
-Within `0x80000400`–`0x80000e4e` (relative to `gp = 0x80000400`, where `0x80000400`–`0x800009a3` / host DPHY `0x58200`–`0x584d1` is pre-loaded by the host SPL pre-training table), the PMU firmware reads and writes the following specific configuration tables, canaries, and runtime state offsets during `DevInit` and subsequent stages:
+### Host-to-PMU DMEM ABI vs. firmware-owned `.data` / `.bss`
 
-| ARC DMEM Address | Host DPHY Index | Width | Pre-loaded value | Role during PMU execution |
-|---:|---:|---|---|---|
-| `0x80000403` | `0x58201` (hi) | 8-bit | `0x00` (set to `8`–`10`) | Hardware PHY IP version selector (`[gp, 3]`), populated at startup by decoding `CSR[0x0c00ee] & 0x0fff` (`ARC 0x901801dc`: `0x0101..0x0105` → `2..6`, `0x0110` → `7`, `0x0200` → `8`, `0x0240` → `9`, else `10`); because `byte[0x80000403]` is `8`–`10` (`!= 0`), startup always selects 16-bit `CSR[0x09002e]`/`0x09002f` for the canary check and enables the `CSR[0x090808]`/`0x090813` divider writes in `Step 6.1` |
-| `0x80000404` | `0x58202` (lo) | 8-bit | `0x00` | RTC clock shift (`1 & ~(CSR[0x0c0080] >> 2)`: `1` when `0x0c0080 == 3`, `0` when `0x0c0080 == 7`) used by `delay_dfi_clks(n)` to compute `rtc_ticks = (n + 1) >> shift` |
-| `0x80000408` | `0x58204` | 16-bit | `0x0500` | Pre-loaded configuration word (`[gp, 8]`) |
-| `0x8000040c`, `0x80000410` | `0x58206`, `0x58208` | 2 × 32-bit | `0x00000000` (set to `4`, `2`) | Total active rank count (`0x8000040c = u7 * u0 = 4`, `[gp, 12]`, halved to `2` if `CsPresentChB == 0`) and channel multiplier (`0x80000410 = u7 = 2`, `[gp, 16]`), computed by the PMU in Phase 2 |
-| `0x8000041c` | `0x5820e` | 32-bit | `0x00000000` | P-state / channel offset (`[gp, 28]`) |
-| **`0x80000424`, `0x80000426`** | **`0x58212`, `0x58213`** | **2 × 16-bit** | **`0x6745`, `0x00f2`** | **Mandatory 32-bit PHY signature canary comparison words (`0x00f26745`, `[gp, 36]`/`[gp, 38]`, NOT an ODT parameter)**: verified at PMU startup against 16-bit `CSR[0x09002e]`/`0x09002f` (`0x9012005c`/`0x9012005e`); if missing or zeroed (or if `byte[0x80000403]` was left at `0` so 9-bit `CSR[0x090029]` truncated `0x6745` to `0x0145`), the PMU aborts immediately with fatal `0x000000ff` |
-| `0x8000042a` | `0x58215` | 16-bit | `0x0000` | Saved pre-training value of `CSR[0x020011]` (`0x006f`) before masking bits `[6:5]` to `0x000f` |
-| `0x8000042c` | `0x58216` | 16-bit | `0x0000` | Stage execution progress bitmask (`\|= 1`, `\|= 2`, `\|= 4`, `\|= 8`) |
-| `0x80000430`–`0x80000437` | `0x58218`–`0x5821b` | 4 × 16-bit | `0x0000` | Saved per-rank values of `CSR[0x01<r>0a3]` (`0x0b33` for `r = 0..3`, saved in `Step 3.3` and restored in `Step 6.3`) |
-| `0x80000438`, `0x8000043a` | `0x5821c`, `0x5821d` | 16-bit | `0x0000`, `0x0004` | Saved state word (`0x438`) and pre-loaded loop divisor (`0x43a = 4`) |
-| `0x80000458`, `0x8000045a`, `0x8000045e` | `0x5822c`, `0x5822d`, `0x5822f` | 16-bit | `0x0000`, `0x0004`, `0x0000` | ACSM halfword write cursor (`0x80000458` and `0x8000045e`) and NOP cycle-count divisor (`0x8000045a = 4`; a 32-bit store to `0x80000458` clobbers `0x8000045a` and breaks ACSM delay loops) |
-| `0x8000045b`–`0x80000495` | `0x5822d`–`0x5824a` | 8/16-bit | Pre-loaded tables | Per-channel / per-rank mode scratch and pre-loaded lane/byte lookup tables (`0x8000047e` supplies the initial `CSR[0x020023]` value during `CSR[0x020031] = 1` continuous-loop ACSM enable) |
-| **`0x800004cc`–`0x800004dd`** | **`0x58266`–`0x5826e`** | **3 × 6 bytes** | **3 CSR descriptors** | Three 6-byte `[uint32_t csr_idx, uint16_t val]` descriptors applied at `Step 3.1`: **`CSR[0x02006e] = 0x0001`**, **`CSR[0x070060] = 0x0000`**, **`CSR[0x070011] = 0x0000`** |
-| `0x800004de`–`0x800009a3` | `0x5826f`–`0x584d1` | 8/16-bit | Pre-loaded tables | Sub-table descriptors (`0x4de`, `0x4f4`) and frequency-indexed PHY timing/configuration tables (`0x510`–`0x9a3`) |
-| `0x800009a8`+ | `0x584d4`+ | 16-bit array | `0x0000` | ACSM instruction staging buffer in DMEM (copied into `0x90082000` ACSM SRAM) |
-| `0x80000a80` | `0x58540` (lo) | 8-bit | `0x00` (set to `1`) | Cycle-multiplier enable flag set to `1` at PMU startup; scales `min_clks` in `delay_ps_or_clks(ps, min_clks)` by `byte[0x80000b68] * byte[0x80000b69]` (`32×`) |
-| `0x80000b68`, `0x80000b69` | `0x585b4` | 2 × 8-bit | `0x00`, `0x00` (set to `8`, `4`) | Frequency-derived multiplier `byte[0x80000b68] = (DRAMFreq + DfiFreqRatio * 220 - 1) / (DfiFreqRatio * 220)` (`8` at 6400/4, written as `0x0108` to `CSR[0x020042]`) and constant `byte[0x80000b69] = 4` |
-| `0x80000b6a`–`0x80000b71` | `0x585b5`–`0x585b8` | 8 × 8-bit | `0x00` | Active lane bounds (`0x80000b6c..0x80000b6d = 0..8`) and rank bounds (`nA = (EnabledDQsChA + 7) >> 3`: `0x80000b6e = 0`, `0x80000b6f = nA - 1 = 1`; when `CsPresentChB != 0`, `u = word[0x8000040c] >> 1 = 2`, `0x80000b70 = u = 2`, `0x80000b71 = ((EnabledDQsChB + 7) >> 3) + u - 1 = 3`) |
-| `0x80000e4c`, `0x80000e4e` | `0x58726`, `0x58727` | 2 × 16-bit | `0x0000` | Saved state words during post-`DevInit` stage transitions |
+In the open-source host SPL:
 
-If a C startup routine places `.bss` at `0x80000400` and zeros it on boot, it wipes the SPL-supplied parameter tables before training begins, causing immediate training failure. Furthermore, if the compiler uses the hardware `gp` register (`r26`) for its own small-data section (`.sdata`/`.sbss`), that compiler `gp` must point to the firmware's own data region rather than colliding with the `0x80000400` parameter table.
+- **Full training**: the only bidirectional host↔PMU ABI structure in DMEM is the **320-byte Message Block** (`0x58000`–`0x5809f` / `ARC 0x80000000`–`0x8000013f`, with reservation through `0x581ff` / `0x800003ff`, including optional custom AC slew/impedance bytes `EnCustomSettings` + `LS_Tx*` at `0x0f4`–`0x0fb`). The additional `722` halfwords written to `0x58200`–`0x584d1` (`ARC 0x80000400`–`0x800009a3`) by `training_table_54` are the reference firmware's own static `.data` image (never modified by SPL `override_table` entries or read back after training), while `0x584d2`–`0x5ffff` (`ARC 0x800009a4`–`0x8000ffff`) is zeroed by the SPL before PMU release.
+- **Quickboot**: the host SPL populates the modified **Message Block** at `0x58000` (`ARC 0x80000000`) and the **5,170 serialized `phypara` halfwords** at `0x58200`–`0x59631` (`ARC 0x80000400`–`0x80002c63`), zeros `[0x59632 .. 0x5aa00)`, decompresses the quickboot firmware's own `.data` image at `0x5aa00` (`ARC 0x80005400`), and zeros `[0x5acc6 .. 0x60000)`.
+
+An independent clean-room PMU firmware defines its **own** internal `.data`, `.rodata`, and `.bss` layout (placing `.bss` at **`0x80004000`+** and compiling with **`-mno-sdata`** so compiler `gp` never collides with `0x80000400`). Regardless of where the firmware stores its own C variables, its startup and runtime state must uphold six hardware behavioral invariants (specified in full in [07-training-behavior.md](07-training-behavior.md)):
+
+1. **PHY IP version decode (`CSR[0x0c00ee]`)**: Decode `CSR[0x0c00ee] & 0x0fff` (`ARC 0x901801dc`: `0x0101..0x0105` → `2..6`, `0x0110` → `7`, `0x0200` → `8`, `0x0240` → `9`, else `10`; evaluates to `8`–`10` on K3) before running the canary check so 16-bit `CSR[0x09002e]`/`0x09002f` (`0x6745`, `0x00f2`) and `Step 6.1` dividers `CSR[0x090808]`/`0x090813` are selected instead of legacy 9-bit `CSR[0x090029]`/`0x09002a`.
+2. **Hardware signature canary (`0x00f26745`)**: Write `0x6745` to `CSR[0x09002e]` (`ARC 0x9012005c`) and `0x00f2` to `CSR[0x09002f]` (`ARC 0x9012005e`), read both back, and abort with `0x000000ff` if either halfword mismatches.
+3. **`AUX_RTC` clock shift (`CSR[0x0c0080]`)**: Compute `shift = 1 & ~(CSR[0x0c0080] >> 2)` (`1` when `0x0c0080 == 3`, `0` when `0x0c0080 == 7`) for `delay_dfi_clks(n)`.
+4. **Pre-`tINIT` cycle-floor multiplier (`freq_mult * 4`)**: Compute `freq_mult = (DRAMFreq + DfiFreqRatio * 220 - 1) / (DfiFreqRatio * 220)` (`8` at `6400 MT/s` with `DfiFreqRatio = 4`, `6` at `4800 MT/s`; also written as `0x0100 | freq_mult` to `CSR[0x020042]` at `DevInit` exit) and enable `init_scale_en = 1` during full-training `DevInit` up to `tINIT` (`32×` scaling on `min_clks` at `6400/4`), clearing `init_scale_en = 0` after `tINIT` and throughout quickboot.
+5. **Active topology and odd-P-state parity bank**: Derive active dbyte slices (`0..1` on ChA from `EnabledDQsChA`, `2..3` on ChB when `CsPresentChB != 0`), active lanes (`0..8`), and `pstate_bank = (Pstate & 0x80) ? 0 : ((Pstate & 1) << 20)` from the Message Block.
+6. **Pre-reset CSR setup and `DevInit` save/restore**: Apply `CSR[0x02006e] = 0x0001`, `CSR[0x070060] = 0x0000`, and `CSR[0x070011] = 0x0000` at the start of `DevInit` Phase 3 (and quickboot Step 4), and when `Quickboot == 0` save/mask/restore `CSR[0x020011]` (`0x006f` → `& 0xff9f` → `0x006f`) and per-rank `CSR[0x01<r>0a3]` (`0x0b33` → `& 0x000c` → `0x0b33`).
 
 ## Observed: access widths and unaligned table strides
 
@@ -154,10 +144,10 @@ The PMU implements ARCv2 auxiliary registers accessed exclusively via **`lr` (lo
 
 Hardware delays use the 64-bit RTC counter across AUX `0x103`–`0x105` (running at **`400 MHz` = `2.5 ns/tick`**) through two entry points (see [07-training-behavior.md](07-training-behavior.md)):
 
-1. **`delay_dfi_clks(n)`**: takes `n` in DFI clock cycles (`800 MHz` = `1.25 ns/cycle` at 6400 MT/s with `DfiFreqRatio = 4`) and computes `rtc_ticks = (n + 1) >> byte[0x80000404]` (`byte[0x80000404] = 1 & ~(CSR[0x0c0080] >> 2)` = `1` when `0x0c0080 == 3`).
+1. **`delay_dfi_clks(n)`**: takes `n` in DFI clock cycles (`800 MHz` = `1.25 ns/cycle` at 6400 MT/s with `DfiFreqRatio = 4`) and computes `rtc_ticks = (n + 1) >> shift` (`shift = 1 & ~(CSR[0x0c0080] >> 2)` = `1` when `0x0c0080 == 3`, or `0` when `0x0c0080 == 7`).
    - When `rtc_ticks < 16` (`0x10`), performs a single dummy 16-bit read from `0x90040048` (`CSR[0x020024]`) and returns immediately without touching the RTC.
    - When `rtc_ticks >= 16`, checks `AUX 0x103` (if bit 0 is `0`, writes `2` then `1` to `0x103`), reads `0x104` (low) and `0x105` (high), and polls until **`rtc_ticks` raw 400 MHz RTC ticks** (`1` tick per scaled unit) elapse while accounting for 32-bit rollover from `0x104` into `0x105`. Modeling `0x103`–`0x105` as memory-mapped addresses causes delay loops to hang indefinitely.
-2. **`delay_ps_or_clks(ps, min_clks)`**: converts `ps` (**time in picoseconds**) into DFI clock cycles `dfi_clks = (((ps * DRAMFreq) / 2,000,000) + DfiFreqRatio + 1) / DfiFreqRatio`, computes the cycle floor `c = min_clks * byte[0x80000b68] * byte[0x80000b69]` (`32 * min_clks` when `byte[0x80000a80] == 1`, or `min_clks + 1` otherwise), and calls `delay_dfi_clks(max(dfi_clks, c))`.
+2. **`delay_ps_or_clks(ps, min_clks)`**: converts `ps` (**time in picoseconds**) into DFI clock cycles `dfi_clks = (((ps * DRAMFreq) / 2,000,000) + DfiFreqRatio + 1) / DfiFreqRatio`, computes the cycle floor `c = min_clks * freq_mult * 4` (`32 * min_clks` at `6400/4` while `init_scale_en == 1` and `MsgMisc[3] == 0`, or `min_clks + 1` otherwise), and calls `delay_dfi_clks(max(dfi_clks, c))`.
 
 ## Observed: arithmetic instructions and `libgcc` constraints
 

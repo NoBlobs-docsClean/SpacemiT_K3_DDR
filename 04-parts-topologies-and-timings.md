@@ -56,7 +56,23 @@ Concrete examples of message-block and PHY CSR overrides applied by these topolo
 
 The message block carries `EnabledDQsChA/B` and `CsPresentChA/B` masks. These masks, the x8/x16 overrides, and DDRC rank/address-map settings must describe the same topology. A part match alone is not sufficient.
 
-**Unknown.** The existence of table entries and overrides is not equivalent to board-level validation of every part at both rates. No universal training-result compatibility should be assumed across topology, rate, part, or PMU-program changes.
+### Measured 4800 MT/s vs. 6400 MT/s training comparison on the reference board
+
+**Observation.** Running full LPDDR5 training (`SequenceCtrl = 0x125f`, `DRAMFreq = 0x12c0` at `0x58003`, `phy_override_pre_seq_lp5_drank_x16_4800`) at **4800 MT/s** on the dual-rank x16 reference board and comparing against **6400 MT/s** establishes the following measured scaling behavior:
+
+| Metric / Register | 6400 MT/s (`DRAMFreq = 0x1900`) | 4800 MT/s (`DRAMFreq = 0x12c0`) | Hardware interpretation |
+|---|---:|---:|---|
+| Full-training duration | `5,624 ms` | **`7,469 ms`** | Longer wall-clock sweep time under 4800 MT/s clock/override settings |
+| Post-training clock mux (`CSR[0x0200a2] & 3` / `0x0200f8`) | `2` / `0` (PLL) | `2` / `0` (PLL) | Both data rates finish full training on the PHY PLL |
+| Master DLL code `CSR[0x02004e]` (`DDR0` / `DDR1`) | `0x000c` / `0x000d` (`12` / `13`) | **`0x0009` / `0x0009` (`9` / `9`)** | Scales proportionally with frequency (`12 * 4800 / 6400 = 9`), confirming true 4800 MT/s PLL operation |
+| `CSR[0x020012]` / `CSR[0x020186]` | `0x7353` / `0x0073` | **`0x7353` / `0x0073`** | **Observed unchanged (`0x7353` / `0x0073`)** at both `4800` and `6400` MT/s (`f = 4800 / 4 = 1200` stays in the `800..1799` `0x53` bucket, and `f_hi = 1200 * 6 = 7200 > 2199` stays in the `> 2199` `0x73` bucket!) |
+| `CSR[0x01<r><l>4e/4f]` median (`DDR0` / `DDR1`) | `62.5` / `62.0` taps | **`63.5` / `62.0` taps** | Delay taps are DLL-interpolated fractions of 1 UI (`~1/128 UI` per tap), so `0.5 UI` remains near `~62–64` taps across rates |
+| `CSR[0x01<r><l>4e/4f]` range (`DDR0` / `DDR1`) | `45..74` / `48..77` taps | **`47..74` / `48..79` taps** | Within normal run-to-run variation of 6400 MT/s |
+| Reported `RxClkDly_Margin` (`A0` / `A1` on `DDR0`) | `39` / `40` taps (`0x27` / `0x28`) | **`49` / `48` taps (`0x31` / `0x30`)** | Wider timing margin at 4800 MT/s |
+
+*(Note: the earlier analytical expectation that 4800 MT/s would produce `CSR[0x020012] = 0x5232` was a calculation slip—at `DRAMFreq = 4800` and `DfiFreqRatio = 4`, `f_lo = 1200` lies in `[800, 1799]` → `0x53` and `f_hi = 7200 > 2199` → `0x73`, yielding the exact measured **`0x7353`** and **`0x0073`**!)*
+
+**Unknown.** Validation at 4800 and 6400 MT/s on the `MT62F2G32D4DS` reference board is not equivalent to board-level validation of every listed memory part across all topologies. No universal training-result compatibility should be assumed across topology, rate, part, or PMU-program changes.
 
 ## PHY configuration precedence
 

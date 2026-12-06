@@ -13,6 +13,16 @@ The reference table defines **69 ordered segments** and exactly **5170 halfwords
 
 The largest segment is #48: base `0x90000`, `start_offset = 46` (`0x2e`), reading 1536 sequential halfwords (`0x9002e`–`0x9062d`). Segments #54 and #55 both use base `0x20000` and read 96 sequential halfwords starting at `start_offset = 292` (`0x124`, `0x20124`–`0x20183`) and `start_offset = 395` (`0x18b`, `0x2018b`–`0x201ea`), respectively. With these segment start offsets preserved, all **5170 serialized halfwords correspond to 5170 unique host DPHY CSR indices**.
 
+### Quickboot deserialization pass boundaries (`5,170` halfwords)
+
+During quickboot (`11-quickboot.md`), the monotonic `phypara` cursor (`ARC 0x80000400` → `0x80002c64`) consumes the 69 segments in three non-overlapping passes (`100%` 1:1 order match):
+
+| Quickboot pass | Segment range | Halfword index range | Count | Timing in quickboot flow |
+|---|---|---|---:|---|
+| **Pass 1** | `#0`–`#25` | `0`–`859` | `860` | Before DQ block reset, DRAM reset, and MRW (`0x01<d><l>4e..51`, `0x01<d>00c/0d/ad/af/a3`, `0x02000a/12/17`, `0x0c0086`, early CA/control) |
+| **Pass 2** | `#26`–`#37` | `860`–`1667` | `808` | Early CA (`#26..#29`, `56` halfwords) + `WrDq`/RX VREF (`#30..#37`, `8 × 94 = 752` halfwords across even/odd banks for `dbyte = 0..3`) |
+| **Pass 3** | `#38`–`#68` | `1668`–`5169` | `3,502` | **After** `0x02f049`/`0x02f0e0`/`0x02f0c3` DLL recalibration (`3,502 / 3,502` exact match ending at `CSR[0x1138aa]`) |
+
 | # | Base (halfword index) | Count | Kind | Ordered relative offsets |
 |---:|---:|---:|---|---|
 | 0 | `0x10000` | 11 | sparse | 163, 86, 217, 128, 129, 130, 131, 132, 133, 134, 135 |

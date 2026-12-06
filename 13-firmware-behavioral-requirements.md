@@ -23,7 +23,7 @@ In this document, **must** denotes a mandatory hardware or ABI requirement verif
 ## BR-02 — Startup memory placement and `.bss` isolation
 
 - Firmware startup must initialize only memory regions owned by the firmware's own static variables. It must never clear host-supplied input state.
-- Firmware `.bss` **must not overlap `0x80000400`**. That region holds the `phypara` and electrical configuration written by the host SPL (as well as runtime state words such as `0x8000042a`, `0x8000042c`, `0x80000430`–`0x80000437`, and the delay divisor at `0x80000458`/`0x8000045a`). Zeroing `0x80000400` during startup erases the input configuration and causes training to abort.
+- Firmware `.bss` **must not overlap `0x80000000`–`0x800003ff` (Message Block) or `0x80000400` (`phypara` / SPL pre-training DMEM area)**. In quickboot, `0x80000400`–`0x80002c63` holds the 5,170 serialized `phypara` halfwords; in full training, `0x80000400`–`0x800009a3` is written by the reference host pre-training table. Zeroing `0x80000000` or `0x80000400` during startup erases host-supplied input state.
 - Place firmware `.bss` and internal uninitialized globals at **`0x80004000`** (or higher unused DMEM below the stack and message scratch area).
 - The compiled binary must fit both the 64 KiB PMU IMEM (`0x50000`) and the host loader's decompression buffer limit for its target boot mode (`0x10000` bytes for full training, `0x6800` bytes for quickboot).
 

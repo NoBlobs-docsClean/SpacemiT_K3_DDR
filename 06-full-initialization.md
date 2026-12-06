@@ -190,6 +190,8 @@ The reference smoke test operates on `0x4000`-byte blocks with address-derived p
 
 This host-side test is distinct from PMU training. Passing it does not prove adequate training margin, and PMU completion alone does not prove end-to-end addressing works.
 
+> **Observed K3 RISC-V PMA and D-cache prerequisite before Stage 9 (`CSR_PMAADDR8`):** On the SpacemiT X100 RISC-V core, the open-source SPL initializes `CSR_PMAADDR8 = 0x40000000` (`1 GiB` upper limit) during early boot and only expands the DRAM Physical Memory Attribute window (`PMAADDR8 = 0x440000000`, followed by `sfence.vma`) in `restore_ddr_pma_attribute()` *after* the RAM driver probe returns (`APMU + 0x4e8` at `0xd4282ce8` reads `0x00000000` throughout and is unrelated). Executing the `0x4000`-byte smoke test at `0x102000000` (`> 4 GiB`) **inside** the RAM probe before expanding `PMAADDR8` immediately hangs the CPU core—and uncached accesses to `0x102000000` with D-cache disabled likewise stall the bus. An implementation must expand `CSR_PMAADDR8` (`sfence.vma`) **before** Stage 9 and perform cacheable accesses bracketed by `flush_dcache_range` and `invalidate_dcache_range`.
+
 ## Error and robustness policy for a new implementation
 
 The following are recommendations, not claims about the reference:

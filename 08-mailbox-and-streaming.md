@@ -150,10 +150,12 @@ The unmodified SPL consumes framing but does not decode payloads: its translatio
 
 One two-controller full-training capture with `HdtCtrl = 0x04` and `Train2DMisc = 0x0004` contained **9,153 streaming messages and 124 distinct IDs**. Most payload schemas are unknown. Confirmed framing must not be confused with inferred opcode meanings.
 
-When `Train2DMisc[0] = 1` and `HdtCtrl = 0x05`, the PMU additionally streams **2D eye contours** using two message IDs:
+When `Train2DMisc[0] = 1` and `HdtCtrl = 0x05`, the PMU additionally streams **2D eye contours** using a stage-banner/header/slice/summary sequence:
 
-- `0x0076` (`len = 4`): contour header `0x00760004 <ctrl> <rank> <sub> <lane>`, where `<ctrl>` is `0` or `1`, `<rank>` is `0..3` (`A0, A1, B0, B1`), `<sub>` is `0..17`, and `<lane>` is `0..8`.
-- `0x0077` (`len = 3`): 64 consecutive row slices `0x00770003 <left_edge> <right_edge> <vref_step>` for `vref_step = 0..63`, where `<left_edge>` and `<right_edge>` are horizontal delay-tap bounds at that VREF step (`left = right = 0x42` indicates a closed/unopened row).
+- Stage banner (`len = 0`): `0x006d0000` introduces a 2D `RdDQS` receive-eye contour set (`8` sets emitted per controller across initial and retraining passes), while `0x00730000` introduces a 2D `WrDq` transmit-eye contour set (`1` set per controller), preceded by channel header `0x00740005`.
+- `0x0076` (`len = 4`): contour header `0x00760004 <pstate> <rank> <dbyte> <lane>`, where `<pstate>` is `0`, `<rank>` is `0..1` within the channel, `<dbyte>` is **`0..3`** (`0..1` on Channel A, `2..3` on Channel B), and `<lane>` is `0..8`. Each full set covers `2 × 4 × 9 = 72` contours, repeated across the `9` stage sets on each of the `2` controllers (`2 × 9 × 72 = 1,296` total contours; there is no `0..17` sub-sweep field).
+- `0x0077` (`len = 3`): 64 consecutive row slices `0x00770003 <left_edge> <right_edge> <vref_step>` for `vref_step = 0..63`, where `<left_edge>` and `<right_edge>` are horizontal delay-tap bounds (`0..127`) at that VREF step. Any row whose passing width is narrower than `5` taps (`right_edge - left_edge < 5`) is marked invalid as **`left_edge = 127, right_edge = 0`** (`0x7f, 0x00`) and excluded from center selection.
+- `0x0078` (`len = 3`): contour summary `0x00780003 <vref_seed> <vref_row_opt> <delay_opt>`, reporting the initial VREF seed halfword, the selected vertical VREF row `Y_opt`, and the selected horizontal delay tap `X_opt` (written directly to `CSR[0x01<dbyte><lane>4e]` / `0x4f` on the final `RdDQS` pass; see [07-training-behavior.md](07-training-behavior.md)).
 
 **Host UART capture optimization:** When capturing streaming messages over UART (especially with `Train2DMisc[0] = 1`, which emits `1,296 × 65 = 84,240` contour frames), the host receiver must print only the **`len + 1` actual words** of each frame (`header` + `len` payload words) rather than dumping a fixed 15- or 16-word buffer. Printing only `len + 1` words reduces UART traffic by ~4× (~690 KB vs. >2.7 MB) and avoids multi-minute mailbox stalls.
 

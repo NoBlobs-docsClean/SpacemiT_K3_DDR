@@ -61,13 +61,14 @@ i = 0x010000 | pstate_bank | (dbyte << 12) | (lane << 8) | offset
 | `0x01<d>0ac` | `0x90020158` + `d*0x2000` | pulse bit 0 | Pass 3 | `Step 3.6` calibration latch strobe (`old \| 1 -> old & ~1`) |
 | `0x01<d>0ad` | `0x9002015a` + `d*0x2000` | `0 -> 0x0002` | Pass 1 | `Step 3.6` selected step code `k` (`2` nominal, `5` fallback) |
 | `0x01<d>0af` | `0x9002015e` + `d*0x2000` | `0 -> 0x38..0x40` | Pass 1 | Copied from `CSR[0x01<d>0d6]` in `Step 3.6` |
-| `0x01<d><l>b5` | `0x9002016a` | `0 -> 1` | Pass 3 | RX VREF DAC control (`(vref_4bit << 10) \| 0x4001` via dbyte broadcast `0x01<d>fb5`) |
-| **`0x01<d><l>b7`** | `0x9002016e` | hardware RO | No | **Hardware transfer-and-compare result**: `== 0` = `PASS`, `!= 0` = `FAIL` (zero error tolerance) |
-| `0x01f0bb` | `0x9003e176` | `0x03ff -> 0` | No | Broadcast clear of sticky `b7` comparator error latches between bursts |
-| `0x01<d><l>be` | `0x9002017c` | `1` on `l=0`, `0` on `l=1..8` | Pass 3 | Per-lane enable mask (one-hot during `RxEn`) |
+| `0x01<d><l>b5` | `0x9002016a` | `0 -> 1` | Pass 3 | RX VREF DAC & comparator arm (`(vref_4bit << 10) \| 0x0001` via dbyte broadcast `0x01<d>fb5`; bit 0 = 1 mandatory to arm `b7`) |
+| **`0x01<d><l>b7`** | `0x9002016e` | hardware RO | No | **Hardware transfer-and-compare result**: `== 0` = `PASS`, `!= 0` = `FAIL` (zero error tolerance; `0x01<d>0bc` is unused by PMU) |
+| `0x01f0b9` / `ba` | `0x9003e172` / `74` | `0` (`RdDQS`/`RxEn`), `1` (`WrLvl`/`MxRdLat`) | Pass 3 | Feedback capture enables (kept `0` during `RdDQS` and `RxEn`) |
+| `0x01f0bb` | `0x9003e176` | `0 -> 0x1ff -> 0x3ff -> 0x1ff -> 0` (init) / `0x3ff -> 0` | No | Broadcast clear of sticky `b7` comparator error latches |
+| `0x01<d><l>be` | `0x9002017c` | `1` on `l=0`, `0` on `l=1..8` | Pass 3 | Per-lane enable mask (one-hot `1 << l` during `RxEn`; lanes `0` & `4` during `WrLvl`) |
 | `0x01<d>0d0..d6` | `0x900201a0..ac` | hardware RO | Pass 1 (`d0..d4`) | `Step 3.6` step capture (`d0..d4`), reference (`d5`, `0x41..0x43`), and copy source (`d6`) |
 | `0x01<d>0d9` | `0x900201b2` + `d*0x2000` | `0 -> 0x009c` (`156`) | Pass 1 | Written `0x1000` in `Step 3.6`, `0x009c` across all active slices in `Step 3.7` |
-| `0x01f001` | `0x9003e002` | `1 -> 0` | No | PHY training mode gate around `MR46 = 0x04 -> 0x00` |
+| `0x01f001` | `0x9003e002` | `0` (8-lane `RdDQS`), `1 -> 0` (DBI/lane-8) | No | PHY training mode gate (`0` with `MR46 = 0` for 8-lane `RdDQS`; `1` around `MR46 = 0x04 -> 0x00` for DBI/lane-8 pass) |
 | `0x01f007` | `0x9003e00e` | `1 -> 0` | No | `PHY DCA` enable (`0x01f007 \| pstate_bank = 1`, returns to `0` at exit) |
 
 ---

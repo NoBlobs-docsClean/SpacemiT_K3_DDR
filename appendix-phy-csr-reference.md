@@ -43,8 +43,8 @@ i = 0x010000 | pstate_bank | (dbyte << 12) | (lane << 8) | offset
 | `0x01<d>00f` | `0x9002001e` + `d*0x2000` | `0x1086 -> 1006 -> 1004 -> 1089` | Pass 3 | Mode/enable (`Step 3.5` `& 0xff78 \| 6`, `Step 3.6` `0x1004`, host post-table `0x1089`) |
 | `0x01<d>014` | `0x90020028` + `d*0x2000` | `0x3232 -> 0x3232` | Pass 1 | `Step 3.6` delay timer seed (`((v<<1) & 0x1fe)*160 + 160 = 16,160` DFI clks) |
 | `0x01<d><l>10..13` | `0x90020020..26` | `0 -> ~0x0105..0x013a` | Pass 2 | Per-lane RX VREF / inner-scan delay (`0x10/12` Rank 0, `0x11/13` Rank 1; packed `(coarse<<7)\|fine`) |
-| `0x01<d><l>20..21` | `0x90020040..42` | — | Pass 2 | Alternate `RxEn` gate commit (`MR20_A0[0] != 0`) |
-| `0x01<d><l>24..25` | `0x90020048..4a` | `0 -> trained` | Pass 2 | `RxEn` receive-enable gate delay (Rank 0 / Rank 1) |
+| `0x01<d>020..21` | `0x90020040..42` | `0 -> 0x44b..48b` | Pass 2 | **Active K3 `RxEn` receive-enable gate delay** (`MR20_A0 & 3 != 0`; coarse `[11:6]`, fine `[5:0]`; Rank 0 / Rank 1) |
+| `0x01<d><l>24..25` | `0x90020048..4a` | `0x0100` (nominal) | Pass 2 | Alternate per-lane `RxEn` gate delay (`MR20_A0 & 3 == 0`; stays `0x0100` on K3) |
 | `0x01<d><l>26..29` | `0x9002004c..52` | `0 -> trained` | Pass 2 | `WrDq` transmit DQ delay (Rank 0 / Rank 1) |
 | `0x01<d>02a..2b` | `0x90020054..56` | `0 -> trained` | Pass 2 | `WrLvl` per-dbyte WCK/CK leveling sweep (`0x2a + rank`) |
 | `0x01<d>040, 42..45` | `0x90020080..8a` | `0x0c0c -> 0x0f0f` | Pass 1/3 | TX drive strength (`0x0f0f` = 30 Ω; `>= 60 Ω` fails training) |

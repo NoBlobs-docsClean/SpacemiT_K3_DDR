@@ -74,7 +74,7 @@ By transferring only **interface facts, hardware constraints, memory maps, data 
 | [appendix-acsm-encoding.md](appendix-acsm-encoding.md) | Appendix: ACSM Encoding | LPDDR5 `CA[6:0]` command table, 8-halfword packet layout, `S0..S7` SRAM packing, and hardware-verified packets |
 | [appendix-phy-csr-reference.md](appendix-phy-csr-reference.md) | Appendix: PHY CSR Reference | Consolidated register quick reference across groups `0x00`–`0x0d` with ARC addresses, 6400 MT/s transitions, and `phypara` passes |
 | [appendix-ddrc-timings.md](appendix-ddrc-timings.md) | Appendix: DDRC Timings | Complete 47-register × 4-topology DDRC timing tables, control/DFI registers, and frequency conversion formulas |
-| [appendix-reference-envelope.md](appendix-reference-envelope.md) | Appendix: Reference Envelope (SPI) | Complete 6400 MT/s factory SPI `DDRT` header, message block, `phypara` (5170), and ACSM (4096) dumps (`0x020011 = 0x000f`) |
+| [appendix-reference-envelope.md](appendix-reference-envelope.md) | Appendix: Reference Envelopes (6400 SPI & 4800 FDL) | Complete 6400 MT/s factory SPI (`0x020011 = 0x000f`) and 4800 MT/s USB/FDL (`crc32 = 0xc6ca0c8e`) `DDRT` header, message block, `phypara` (5170), and ACSM (4096) dumps |
 | [appendix-reference-envelope-fdl.md](appendix-reference-envelope-fdl.md) | Appendix: Reference Envelopes (USB/FDL) | Index and complete `DDRT` dumps for all 9 clean `60 Ω` RX ODT USB/FDL full-training runs (`E1`–`E3`, `G1`–`G3`, `K1`–`K3`; `0x020011 = 0x006f`) |
 
 ---

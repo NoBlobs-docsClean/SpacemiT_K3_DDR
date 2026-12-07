@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
 <!-- Copyright (C) 2026 Thalles Campagnani -->
 
-[← Previous: Appendix: PHY & PMU CSR Reference](appendix-phy-csr-reference.md) | [Index](README.md#reading-order-and-contents) | [Next: Appendix: Reference Envelope (SPI) →](appendix-reference-envelope.md)
+[← Previous: Appendix: PHY & PMU CSR Reference](appendix-phy-csr-reference.md) | [Index](README.md#reading-order-and-contents) | [Next: Appendix: Reference Envelopes (6400 SPI & 4800 FDL) →](appendix-reference-envelope.md)
 
 # Appendix: DDRC reference timing tables
 

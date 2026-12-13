@@ -92,7 +92,7 @@ S6 = subcycle_mode
 S7 = companion_duration_and_control_flags
 ```
 
-For simple `MRW-1` / `MRW-2` and timed `NOP` pairs (where no companion loop flags are active):
+For simple `MRW-1` / `MRW-2` and timed `NOP` pairs without rank markers or companion flags, use the following forms. **For WrLvl MR18**, use the [measured command pairs](appendix-wrlvl-rdc.md#ak1). Rank 1 sets bit 4 in S3 and S7. The fourth MR18 pair also sets S3 bit 10 for either rank.
 
 ```text
 MRW-1:  S0 = ((cs & 3) << 14) | ((MA & 0x7f) << 7) | 0x0058;  S1 = S2 = S3 = 0
@@ -123,11 +123,12 @@ NOP (r = ceil(cycles / divisor) - 1, where divisor = 1 raw or 8 inter-MRW):
 ### One-shot burst execution (`DevInit` MRW/MPC and 1D/2D candidate points)
 
 1. Ensure clock routing/mode is valid (PLL mode `CSR[0x0200f8] = 0`, `CSR[0x0200a2][1:0] = 2` for training sweeps).
-2. Set start and end instruction indices (in 4-halfword slots):
-   - `CSR[0x020022 + pstate] = start_slot` (`0` for `DevInit`, `200` for training sweeps);
-   - `CSR[0x020023 + pstate] = end_slot` (`(cursor >> 2) - 1`, e.g., `219` for entry-200 bursts).
-3. Program burst repeat count `CSR[0x020027]`: `0` for `DevInit` one-shot bursts, or `N - 1` (`0x000f` = `16` bursts default on K3, or `(1 << (BitTimeControl & 7)) - 1`) for data-eye sweeps.
-4. Wait `delay_dfi_clks(6)`, write `CSR[0x020020] = 1`, **poll `while (CSR[0x020021] == 0)`** (`CSR[0x020021]` is active-high **`ACSM_DONE`**), then write `CSR[0x020020] = 0`.
+2. Set banked start `0x020022` in four-halfword slots (0 for DevInit or 200 for the data-eye windows).
+3. Set `0x020027 = N - 1` (zero for one burst, `0x000f` for 16). Wait six DFI clocks.
+4. For a newly built window, write banked stop `0x020023 = start + slots_executed - 1`. A repeated launch can reuse the programmed stop. Exclude any padding from this calculation.
+5. Write `0x020020 = 1`, poll `0x020021` until nonzero, then clear `0x020020`.
+
+**Stop and SRAM contents both matter.** The 18-slot reference ends at 217 and contains RDC at 210. The [ten-slot diagnostic](appendix-wrlvl-rdc.md#diagnostic) ends at 209 and clears the next slot without extending playback.
 
 ### Continuous background loop (`CSR[0x020031] = 1`)
 

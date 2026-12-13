@@ -71,6 +71,7 @@ By transferring only **interface facts, hardware constraints, memory maps, data 
 | [appendix-message-block-fields.md](appendix-message-block-fields.md) | Appendix: Message Block Fields | Complete 293-field catalog (offsets `0x000`–`0x13f`, CSR indices, types, directions) |
 | [appendix-phypara-order.md](appendix-phypara-order.md) | Appendix: `phypara` Order | Exact 69-segment, 5170-halfword serialization table and quickboot 3-pass boundaries |
 | [appendix-streaming-catalog.md](appendix-streaming-catalog.md) | Appendix: Streaming Catalog | Catalog of 124 observed streaming message IDs, payload lengths, and trace examples |
+| [appendix-wrlvl-rdc.md](appendix-wrlvl-rdc.md) | AK1 and AJ2 | WrLvl order, feedback, MR18, measured RDC windows and the slot 210 timing test |
 | [appendix-acsm-encoding.md](appendix-acsm-encoding.md) | Appendix: ACSM Encoding | LPDDR5 `CA[6:0]` command table, 8-halfword packet layout, `S0..S7` SRAM packing, and hardware-verified packets |
 | [appendix-phy-csr-reference.md](appendix-phy-csr-reference.md) | Appendix: PHY CSR Reference | Consolidated register quick reference across groups `0x00`–`0x0d` with ARC addresses, 6400 MT/s transitions, and `phypara` passes |
 | [appendix-ddrc-timings.md](appendix-ddrc-timings.md) | Appendix: DDRC Timings | Complete 47-register × 4-topology DDRC timing tables, control/DFI registers, and frequency conversion formulas |

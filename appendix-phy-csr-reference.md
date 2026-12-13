@@ -85,7 +85,7 @@ i = 0x010000 | pstate_bank | (dbyte << 12) | (lane << 8) | offset
 | `0x020012` | `0x90040024` | `0xa1a1 -> 0x7353` | Pass 1 | Primary frequency bucket from `DRAMFreq / DfiFreqRatio` (`0x7353` at both 6400 & 4800 MT/s) |
 | `0x020017` | `0x9004002e` | `0x0040 -> 0x3e..0x40` | Pass 1 | Latched DQ clock period (`CSR[0x0100e0] & 0x01ff`) |
 | `0x020020` / `21` | `0x90040040` / `42` | `1 -> poll -> 0` | No | ACSM trigger (`0x20`) and **active-high `ACSM_DONE`** (`0x21`: `1` = done, `0` = busy) |
-| `0x020022` / `23` | `0x90040044` / `46` | `0/200/300`, `end_slot` | No | ACSM start / end instruction slot (`+ pstate`) |
+| `0x020022` / `23` | `0x90040044` / `46` | `0/200/300`, `end_slot` | No | ACSM start / inclusive end slot (`+ pstate`). See [post-stop SRAM sensitivity](appendix-wrlvl-rdc.md#diagnostic) |
 | `0x020024` | `0x90040048` | RO dummy read | No | Short-delay dummy read target when `rtc_ticks < 16` |
 | `0x020027` | `0x9004004e` | `0` (`DevInit`) / `0x0f` (sweeps) | No | ACSM burst repeat count (`N - 1` extra bursts; controlled by `BitTimeControl` & `MsgMisc[2]`) |
 | `0x020028` / `02f0a5` / `02f077` | `0x90040050`, `5e14a`, `5e0ee` | `1 -> 1 -> 0` | No | Configuration commit strobe triad (strict order, no wait between stores) |
@@ -95,7 +95,7 @@ i = 0x010000 | pstate_bank | (dbyte << 12) | (lane << 8) | offset
 | `0x02004a..4c` / `88..8a, 8c` | `0x90040094..98`, `110..118` | `QBPll*` | Pass 3 | PLL state copied to Message Block `0x130`–`0x13d` when `Pstate & 0x20` |
 | `0x02004e` | `0x9004009c` | `0x0b..0x0d` (6400) / `0x09` (4800) | Pass 1 | Live DLL calibration code (`sampled_200cf & 0x1f`, scales linearly with data rate) |
 | `0x020060` | `0x900400c0` | `2 -> 3` | Pass 1 | `MemResetL` (`3` on reference profile where `Misc[0] == 0`) |
-| `0x02006e` | `0x900400dc` | `1 -> 0` | No | Pre-reset enable (`1` at Phase 3 entry, cleared to `0` at `Step 6.3` / pre-DLL) |
+| `0x02006e` | `0x900400dc` | `1 -> 0` | No | Pre-reset enable (`1` at Phase 3 entry, cleared to `0` at `Step 6.3` / pre-DLL). [Measured RDC launch](appendix-wrlvl-rdc.md#aj2) reads `1` |
 | `0x020072` / `73` | `0x900400e4` / `e6` | `CsPresentChA/B` (`0x0003`) | No | Active rank masks for Channel A and Channel B |
 | `0x020078` / `a2` / `f8` | `0x900400f0`, `144`, `1f0` | PLL: `0`, `[1:0]=2`, `0` | No | PLL reset (`0x78`), clock mux (`0xa2`: `0`=off, `1`=direct, `2`=PLL), bypass (`0xf8`) |
 | `0x0200c0` / `c1` | `0x90040180` / `82` | `0x0000` / `0x0000` | No | Kept `0` on K3 LPDDR5 (`CSR[0x010009] == 0`) |

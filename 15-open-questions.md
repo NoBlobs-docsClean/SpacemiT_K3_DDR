@@ -11,6 +11,18 @@ This chapter catalogs the structural, behavioral, and hardware details that are 
 
 ---
 
+## WrLvl and RDC follow-up at 6400 MT/s
+
+- **AK1.** The [feedback sequence and MR18 pairs](appendix-wrlvl-rdc.md#ak1)
+  cover both ranks. Confirm the rank-one Part A payload and the full
+  Part B words for the measured 376-slot window. A change in feedback
+  alone does not demonstrate Part B lock.
+- **AJ2.** The [slot 210 experiment](appendix-wrlvl-rdc.md#diagnostic)
+  isolated a timing effect after the programmed stop. Validate the
+  four-halfword clear on the independent ten-slot implementation for
+  both ranks. Check passing taps separately from elapsed time and poll
+  counts. The internal latch and fetch behavior remains undetermined.
+
 ## Resolved structural facts (for historical clarity)
 
 Several questions that were open in early hardware bring-up are now **fully resolved**:

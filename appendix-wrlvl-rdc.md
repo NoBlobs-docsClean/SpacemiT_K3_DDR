@@ -3,7 +3,7 @@
 
 [Training behavior](07-training-behavior.md) · [ACSM encoding](appendix-acsm-encoding.md) · [Index](README.md)
 
-# WrLvl and RDC at 6400 MT/s (AK1, AJ2, and AL1)
+# WrLvl and RDC at 6400 MT/s (AK1, AJ2, AL1, and AM1)
 
 K3, 16 GB LPDDR5, two ranks per channel, frequency ratio 4,
 `SequenceCtrl = 0x100f`, both PHY controllers. Slot numbers are decimal
@@ -190,17 +190,17 @@ Observed `6400 MT/s` readbacks on the reference board after WrLvl Part B `-0x20`
 
 - **Pre-stage value**: `CSR[0x01<d><l>10..13]` starts at **`0x0110`** from the host pre-training table (unchanged by `DevInit`, `LPCA`, `WrLvl`, and `RxEn`).
 - **Per-dbyte linear start before the first 1D RDC launch**:
-  1. Pulse `CSR[0x01<d>0ac]` bit `0` (`1 → 0`), then read `k = CSR[0x01<d>0ad]` (`2` at `6400 MT/s`), `d_k = CSR[0x01<d>0(0xd0 + k)]` (`~0x0041`), and `d_5 = CSR[0x01<d>0d5]` (`~0x00ca`).
-  2. Compute the linear center and sweep start (half-window `0x40`, or `0x80` when bit-6-skip phase inversion is active):
+  1. Pulse `CSR[0x01<d>0ac]` bit `0` (`1 → 0`, back-to-back writes with no intervening delay), then read banked `k = CSR[0x01<d>0ad | pstate]` (`2` at `6400 MT/s`), banked `d_k = CSR[0x01<d>0(0xd0 + k) | pstate]` (for `k = 2`, `CSR[0x01<d>0d2 | pstate]`, `~0x0041..0x0042`; `0` if `k >= 5`), and unbanked raw `d_5 = CSR[0x01<d>0d5]` (`~0x0041..0x0044` at `6400 MT/s`).
+  2. Compute the linear center and sweep start (half-window `0x40`, or `0x80` when bit-6-skip phase inversion is active; base `0x120` for `DfiFreqRatio >= 2`, `0x0a0` for `DfiFreqRatio < 2`):
      ```text
-     center_linear = 0x120 - ((d_5 * k - d_k) * 0x40) / d_5   // ~0x0b5 at 6400 MT/s
-     start_linear  = max(center_linear - 0x40, 0)             // ~0x075 at 6400 MT/s
+     center_linear = 0x120 - ((d_5 * k - d_k) * 0x40) / d_5   // e.g. d5=0x43, d2=0x41 -> 0x00df
+     start_linear  = max(center_linear - 0x40, 0)             // e.g. 0x009e..0x00a0 at 6400 MT/s
      ```
-- **Packed `10..13` register encoding**: bits `[5:0]` hold the 6-bit fine field (`0..0x3f`), bits `[10:7]` hold the coarse field (`<< 7`), and **bit 6 (`0x0040`) is always `0`**:
+- **Packed `10..13` register encoding at `6400 MT/s`**: bits `[6:0]` hold a 7-bit fine field (`0..0x7f`), bits `[10:8]` hold the coarse field (`<< 8`), and **bit 7 (`0x0080`) is always `0`**:
   ```text
-  packed(L) = ((L >> 6) << 7) | (L & 0x3f)
+  packed(L) = ((L >> 7) << 8) | (L & 0x7f)
   ```
-  Linear candidates `L = start_linear + i` (`i = 0..127`) therefore skip `0x0040..0x007f`, `0x00c0..0x00ff`, `0x0140..0x017f`, and `0x01c0..0x01ff` (`0x003f → 0x0080`, `0x00bf → 0x0100`, `0x013f → 0x0180`). For `start_linear = 0x075`, the initial packed value is `0x00b5` and `center_linear = 0x0b5` packs to `0x0135`.
+  Linear candidates `L = start_linear + i` (`i = 0..127`) therefore skip `0x0080..0x00ff` and `0x0180..0x01ff` (`0x007f → 0x0100`, `0x017f → 0x0200`). For `start_linear = 0x009f`, the initial packed value is `0x011f`, `center_linear = 0x00df` packs to `0x015f`, and the 128-step sweep covers `0x011f..0x017f` then `0x0200..0x021e` (observed trained `10..13` readbacks after 1D RDC on PMU0 are `0x013d..0x014e`).
 - **Paired writes**: on every 1D RDC sweep step, **both `CSR[0x01<d>f10]` and `CSR[0x01<d>f12]`** (Rank 0) or **both `CSR[0x01<d>f11]` and `CSR[0x01<d>f13]`** (Rank 1) advance together with the same packed value.
 
 ### Default 1D RDC Pattern Generator and DRAM Mode Registers (`Pattern = 4`)
@@ -218,17 +218,32 @@ Default 1D `RdDQS` (`Pattern = 4`) uses pattern **`0xa536`** with per-lane inver
 | `MR32` | `0xaa` | RDQ upper-byte invert mask (odd lanes `1, 3, 5, 7`) |
 | `MR46` | `0x00` | Normal 8-lane `RDC` (`0x04` only for DBI / lane-8 pass) |
 
-**PHY Pattern Generator (`group 0x07`) readbacks at the first 18-slot 1D RDC launch:**
+**PHY Pattern Generator (`group 0x07`) programmed values and direct readbacks at the first 18-slot 1D RDC launch:**
 
-| CSR | Value | Role |
-|---|---:|---|
-| `070011` (`07f011`) | `0010` | PG mode control |
-| `070060` (`07f060`) | `0085` | Ratio-4 `Pattern = 4` mode (`0x80 \| 4 \| 1`) |
-| `070061..64` (`07f061..64`) | `ffff` | Enable all 16 UI beats |
-| `070065` (`07f065`) | `01ff` | Enable all 9 lanes |
-| `0700d6`, `0700d7` | `0000`, `0000` | Cleared for `Pattern = 4` (`0x0100` only for 2D `Pattern = 0/8`) |
-| `07<l>024..2b` (`l ∈ {0, 2, 4, 6, 8}`) | `a536` | All 8 words, non-inverted lanes |
-| `07<l>024..2b` (`l ∈ {1, 3, 5, 7}`) | `5ac9` | All 8 words, inverted odd lanes (`~0xa536 & 0xffff`) |
+| CSR | Programmed | Direct Readback (`6400 MT/s`) | Role |
+|---|---:|---:|---|
+| `070011` (`07f011`) | `0010` | `0010` | PG mode control |
+| `070060` (`07f060`) | `0085` | `0085` | Ratio-4 `Pattern = 4` mode (`0x80 \| 4 \| 1`) |
+| `070061` (`07f061`) | `ffff` | `ffff` | 16-bit (`[15:0]`), enable UI beats |
+| `070062` (`07f062`) | `ffff` | **`007f`** | **7-bit (`[6:0]`)**, upper 9 bits unimplemented (read `0`) |
+| `070063` (`07f063`) | `ffff` | `ffff` | 16-bit (`[15:0]`), enable UI beats |
+| `070064` (`07f064`) | `ffff` | **`007f`** | **7-bit (`[6:0]`)**, upper 9 bits unimplemented (read `0`) |
+| `070065` (`07f065`) | `01ff` | `01ff` | 9-bit (`[8:0]`), enable all 9 lanes |
+| `0700d6`, `0700d7` | `0000`, `0000` | `0000`, `0000` | Cleared for `Pattern = 4` (`0x0100` only for 2D `Pattern = 0/8`) |
+| `07<l>024..2b` (`l ∈ {0, 2, 4, 6, 8}`) | `a536` | `a536` | All 8 words, non-inverted lanes |
+| `07<l>024..2b` (`l ∈ {1, 3, 5, 7}`) | `5ac9` | `5ac9` | All 8 words, inverted odd lanes (`~0xa536 & 0xffff`) |
+
+<a id="am1"></a>
+
+## AM1 — Calibration samples and PG readback
+
+- **Calibration denominator `d_5` and sampling boundary**:
+  - `d_5` is the **raw unbanked `CSR[0x01<d>0d5]` word** (`0x0041..0x0044` on K3 at `6400 MT/s`), sampled once per dbyte immediately before the first 1D RDC sweep, right after a back-to-back bit-0 pulse (`old | 1` → `old & ~1`, no delay) on `CSR[0x01<d>0ac]`. No separate calibration state, pulse duration, scaling, or earlier sampling boundary is used.
+  - Because `0x01<d>0d5` already holds the latched 1-UI DLL period from `DevInit`, re-pulsing `0x01<d>0ac` at 1D RDC normally leaves `d0..d5` unchanged (within ±1 tap). `0x01<d>0d4` (`0x00c9..0x00cb` during the `DevInit` step-capture window) reads `0x0000` at 1D RDC and is never read when `k = 2` (only banked `CSR[0x01<d>0d2 | pstate]` and unbanked `CSR[0x01<d>0d5]` are read).
+  - With `k = 2`, `d_2 ≈ 0x0041..0x0042`, and `d_5 ≈ 0x0043..0x0044`, `start_linear = 0x009e..0x00a0` (`packed = 0x011e..0x0120`) is the expected K3 result.
+- **`070061..64` programmed values vs direct readback**:
+  - Write `0xffff` directly to `0x070061..0x070064` (unbanked global PG registers; no bank selection or commit strobe is required, and broadcast `0x07f061..64` addresses the same registers).
+  - On K3 silicon, **`0x070062` and `0x070064` are 7-bit fields (`bits [6:0]`)**; bits `[15:7]` are unimplemented and always read back as `0`. Direct readback after programming `0xffff` to all four registers is therefore **`ffff / 007f / ffff / 007f`** (and `77aa / 007e / 77aa / 007e` after 2D training).
 
 <a id="diagnostic"></a>
 

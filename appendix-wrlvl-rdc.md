@@ -3,7 +3,7 @@
 
 [Training behavior](07-training-behavior.md) · [ACSM encoding](appendix-acsm-encoding.md) · [Index](README.md)
 
-# WrLvl and RDC at 6400 MT/s (AK1 and AJ2)
+# WrLvl and RDC at 6400 MT/s (AK1, AJ2, and AL1)
 
 K3, 16 GB LPDDR5, two ranks per channel, frequency ratio 4,
 `SequenceCtrl = 0x100f`, both PHY controllers. Slot numbers are decimal
@@ -168,6 +168,67 @@ each window are zero.
 - **Part B `bc`/`bd` and delay-latch behavior**:
   - `CSR[0x01<d>0bc]` and `CSR[0x01<d>0bd]` are **not used in WrLvl Part B** and remain **`0x0000` both before and at lock** because the 19-entry WrLvl table sets `CSR[0x01f0b3] = 0x0000` and `CSR[0x01f0b4] = 0x0000` (masking the per-dbyte summary registers). Evaluate lock strictly from lane-0 **`CSR[0x01<d>0b7]`** (`prev_b7 != 0` → `cur_b7 == 0`).
   - **No separate delay-latch step** is required during the Part B sweep beyond writing lane-broadcast **`CSR[0x01<d>f<0x2a+rank>]`**, issuing the 5-write sticky clear on **`CSR[0x01f0bb]`**, and pulsing **`CSR[0x020079] = 1 -> 0`** before the next one-shot.
+
+<a id="al1"></a>
+
+## AL1 — WrLvl final delays and 1D RDC initial state
+
+### WrLvl final delays (`01<d>02a` / `01<d>02b`)
+
+Observed `6400 MT/s` readbacks on the reference board after WrLvl Part B `-0x20` adjustment (identical at `RxEn` entry, after `1D RdDQS`, and after full training):
+
+| Controller | `01002a` | `01002b` | `01102a` | `01102b` | `01202a` | `01202b` | `01302a` | `01302b` |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| PMU0 | `0200` | `01fe..0200` | `01d8..01da` | `01d8..01da` | `01ea` | `01ea..01ec` | `020a` | `020a` |
+| PMU1 | `020a` | `0208` | `01fa` | `01fa` | `01f6` | `01f2` | `020a` | `0208` |
+
+- **At Part B lock (before `-0x20`)**: `+0x20` higher than the committed values above (`0x01f8..0x022a` on PMU0; `0x0212..0x022a` on PMU1).
+- **After `-0x20` and at `RxEn` entry**: `0x01d8..0x020a` (PMU0) / `0x01f2..0x020a` (PMU1).
+- **No further adjustments**: `01<d>02a/2b` are not modified again after WrLvl's `-0x20` subtraction when `MsgMisc[6] = 0`. A `±0x80` offset (two coarse steps, i.e., one Part B shot, such as `0x0200..0x023e` vs `0x0258..0x028c`) reflects a ±1-cycle WCK phase lock rather than a training error.
+
+### 1D RDC initial `10..13` values and `0..127` candidate encoding
+
+- **Pre-stage value**: `CSR[0x01<d><l>10..13]` starts at **`0x0110`** from the host pre-training table (unchanged by `DevInit`, `LPCA`, `WrLvl`, and `RxEn`).
+- **Per-dbyte linear start before the first 1D RDC launch**:
+  1. Pulse `CSR[0x01<d>0ac]` bit `0` (`1 → 0`), then read `k = CSR[0x01<d>0ad]` (`2` at `6400 MT/s`), `d_k = CSR[0x01<d>0(0xd0 + k)]` (`~0x0041`), and `d_5 = CSR[0x01<d>0d5]` (`~0x00ca`).
+  2. Compute the linear center and sweep start (half-window `0x40`, or `0x80` when bit-6-skip phase inversion is active):
+     ```text
+     center_linear = 0x120 - ((d_5 * k - d_k) * 0x40) / d_5   // ~0x0b5 at 6400 MT/s
+     start_linear  = max(center_linear - 0x40, 0)             // ~0x075 at 6400 MT/s
+     ```
+- **Packed `10..13` register encoding**: bits `[5:0]` hold the 6-bit fine field (`0..0x3f`), bits `[10:7]` hold the coarse field (`<< 7`), and **bit 6 (`0x0040`) is always `0`**:
+  ```text
+  packed(L) = ((L >> 6) << 7) | (L & 0x3f)
+  ```
+  Linear candidates `L = start_linear + i` (`i = 0..127`) therefore skip `0x0040..0x007f`, `0x00c0..0x00ff`, `0x0140..0x017f`, and `0x01c0..0x01ff` (`0x003f → 0x0080`, `0x00bf → 0x0100`, `0x013f → 0x0180`). For `start_linear = 0x075`, the initial packed value is `0x00b5` and `center_linear = 0x0b5` packs to `0x0135`.
+- **Paired writes**: on every 1D RDC sweep step, **both `CSR[0x01<d>f10]` and `CSR[0x01<d>f12]`** (Rank 0) or **both `CSR[0x01<d>f11]` and `CSR[0x01<d>f13]`** (Rank 1) advance together with the same packed value.
+
+### Default 1D RDC Pattern Generator and DRAM Mode Registers (`Pattern = 4`)
+
+Default 1D `RdDQS` (`Pattern = 4`) uses pattern **`0xa536`** with per-lane invert mask **`0xaa`** (inverting odd lanes `1, 3, 5, 7` to `0x5ac9`). Pattern `0x5a3c` belongs to 2D `RdDQS` (`Pattern = 0/8`), and `RxEn` leaves `MR31..34 = 0`.
+
+**DRAM Mode Registers written before the first 18-slot 1D RDC launch:**
+
+| MR | Value | Role |
+|---|---:|---|
+| `MR20` | `MR20_shadow & 0x3f` (`0x02` on K3) | RDQS/WCK mode |
+| `MR33` | `0x36` | RDQ pattern A (`0xa536 & 0xff`) |
+| `MR34` | `0xa5` | RDQ pattern B (`0xa536 >> 8`) |
+| `MR31` | `0xaa` | RDQ lower-byte invert mask (odd lanes `1, 3, 5, 7`) |
+| `MR32` | `0xaa` | RDQ upper-byte invert mask (odd lanes `1, 3, 5, 7`) |
+| `MR46` | `0x00` | Normal 8-lane `RDC` (`0x04` only for DBI / lane-8 pass) |
+
+**PHY Pattern Generator (`group 0x07`) readbacks at the first 18-slot 1D RDC launch:**
+
+| CSR | Value | Role |
+|---|---:|---|
+| `070011` (`07f011`) | `0010` | PG mode control |
+| `070060` (`07f060`) | `0085` | Ratio-4 `Pattern = 4` mode (`0x80 \| 4 \| 1`) |
+| `070061..64` (`07f061..64`) | `ffff` | Enable all 16 UI beats |
+| `070065` (`07f065`) | `01ff` | Enable all 9 lanes |
+| `0700d6`, `0700d7` | `0000`, `0000` | Cleared for `Pattern = 4` (`0x0100` only for 2D `Pattern = 0/8`) |
+| `07<l>024..2b` (`l ∈ {0, 2, 4, 6, 8}`) | `a536` | All 8 words, non-inverted lanes |
+| `07<l>024..2b` (`l ∈ {1, 3, 5, 7}`) | `5ac9` | All 8 words, inverted odd lanes (`~0xa536 & 0xffff`) |
 
 <a id="diagnostic"></a>
 

@@ -111,26 +111,63 @@ with `SequenceCtrl = 0x125f`.
   do not establish latch semantics or the effect of carrying changed
   values through earlier training.
 
-### Captured rank-zero command words
+### Captured rank-zero command words and rank-one differences
 
 Each row gives a slot and its four halfwords. Unlisted slots within
-each window were zero. Only rank zero was captured for these payloads.
-The Part B launch bounds were measured separately. A complete corrected
-Part B payload and the rank-one variants remain unverified.
+each window are zero.
 
-| Part A slot | Halfwords | RDC slot | Halfwords |
-|---:|---|---:|---|
-| 4 | 0000 4000 0000 0400 | 200 | 0000 0000 0000 0080 |
-| 6 | 0000 0000 0000 0400 | 202 | 0000 0000 0000 2b00 |
-| 8 | 0000 0000 0000 5f00 | 203 | 0000 0000 0000 0800 |
-| 9 | 0000 0000 0000 1000 | 204 | 4000 0000 0000 0400 |
-| 10 | 0001 0003 0000 0400 | 206 | 0000 0000 0000 2f00 |
-| 12 | 0000 0000 0000 6f00 | 208 | 4000 0000 0000 0400 |
-| 13 | 0000 0000 0000 0800 | 209 | 402c 0d00 0000 0000 |
-| 14 | 0000 0000 0000 1e80 | 210 | 4050 0803 0000 7f00 |
-| 16 | 0000 0000 0000 0500 | 212 | 4000 0000 0000 2e00 |
-| 18 | 0000 0000 0000 0400 | 213 | 0000 0000 0000 0400 |
-| 20 | 0000 0000 0000 6b00 | 214 | 0000 0000 0000 0500 |
+| Part A slot | Rank 0 (`0–25`) | Rank 1 (`0–25`, if different) | RDC slot | Rank 0 (`200–217`) | Rank 1 (`200–217`, if different) |
+|---:|---|---|---:|---|---|
+| 4 | `0000 4000 0000 0400` | **`0000 4000 0000 0410`** | 200 | `0000 0000 0000 0080` | same |
+| 6 | `0000 0000 0000 0400` | **`0000 0000 0000 0410`** | 202 | `0000 0000 0000 2b00` | same |
+| 8 | `0000 0000 0000 5f00` | same | 203 | `0000 0000 0000 0800` | same |
+| 9 | `0000 0000 0000 1000` | same | 204 | `4000 0000 0000 0400` | **`8000 0000 0000 0410`** |
+| 10 | `0001 0003 0000 0400` | same | 206 | `0000 0000 0000 2f00` | same |
+| 12 | `0000 0000 0000 6f00` | same | 208 | `4000 0000 0000 0400` | **`8000 0000 0000 0410`** |
+| 13 | `0000 0000 0000 0800` | same | 209 | `402c 0d00 0000 0000` | **`802c 0d00 0000 0010`** |
+| 14 | `0000 0000 0000 1e80` | **`0000 0000 0000 1e90`** | 210 | `4050 0803 0000 7f00` | **`8050 0803 0000 7f10`** |
+| 16 | `0000 0000 0000 0500` | same | 212 | `4000 0000 0000 2e00` | **`8000 0000 0000 2e10`** |
+| 18 | `0000 0000 0000 0400` | **`0000 0000 0000 0410`** | 213 | `0000 0000 0000 0400` | same |
+| 20 | `0000 0000 0000 6b00` | same | 214 | `0000 0000 0000 0500` | same |
+| 22 | `0000 0000 0000 0000` | **`0000 0000 0000 0010`** | | | |
+
+- **Part A rank-one differences (`slots 0–25`)**: `S3` bit 4 (`0x0010`) applies at **slots `4, 6, 14, 18, 22`** (not `20` or `24`). All other slots in `0–25` are identical to rank zero.
+- **1D RDC rank-one differences (`slots 200–217`)**: exactly **five slots** change — gap NOPs at **`204, 208, 212`**, `CAS` at **`209`**, and `RDC` at **`210`** — changing `S0[15:14]` from `1` (`0x4000`) to `2` (`0x8000`) and setting `S3` bit 4 (`0x0010`). All other slots in `200–217` are identical to rank zero.
+- **`02003f` bit 3 (`0414` → `101c`)**: between the opening sync and Part A, write **`CSR[0x02003f | pstate_bank] = (CSR[0x020037 | pstate_bank] & 0x003f) | (DfiFreqRatio == 2 ? 0x0800 : 0x1000)`**. The low 6 bits (including bit 3, `0x1c` on K3 `6400 MT/s`) come from **`CSR[0x020037]`**, not `CSR[0x02003f]` (`0x0414`). Only the upper bit (`0x0800` vs `0x1000`) is ratio-dependent.
+
+### Complete WrLvl Part B payload (`slots 0–375`, both ranks)
+
+- **Default NOP pair** (for gap ranges below): even slot = `0000 0000 0000 0400`, odd slot = `0000 0000 0000 0000`.
+- **Single-word `S0` notation** in MR18 blocks: `S1 = 0000`, `S2 = 0000`, `S3 = 0400` (even) / `0000` (odd) for rank zero; for rank one, CS-asserted slots (`27–74` and `303–350`) set `S3 |= 0010` (`0410` even / `0010` odd).
+- **Critical MR18 address word**: phase 2 (`slots 43–58` and `319–334`) uses **`4912`** (rank 0) / **`8912`** (rank 1), encoding `MR18` (`0x12`), **not** `52a5`/`92a5` (`MR37`).
+
+| Slots | Count | Rank 0 (`S0 S1 S2 S3`) | Rank 1 (`S0 S1 S2 S3`) | Role |
+|---|---:|---|---|---|
+| `0, 1` | 2 | `0000 0000 0000 7f00`, `0000 0000 0000 2400` | same | Leading repeat NOP |
+| `2–26` | 25 | default NOP (`0400` even / `0000` odd) | same | Pre-MR18 gap |
+| `27–42` | 16 | `S0 = 6c58`, `S3 = 0400/0000` | **`S0 = ac58`, `S3 = 0410/0010`** | `MR18 = 0xc8` phase 1 |
+| `43–58` | 16 | **`S0 = 4912`**, `S3 = 0400/0000` | **`S0 = 8912`, `S3 = 0410/0010`** | `MR18 = 0xc8` phase 2 (`MR18 = 0x12`) |
+| `59–74` | 16 | `S0 = 6448`, `S3 = 0400/0000` | **`S0 = a448`, `S3 = 0410/0010`** | `MR18 = 0xc8` phase 3 |
+| `75–90` | 16 | `S0 = 2448`, `S3 = 0400/0000` | same | `MR18 = 0xc8` phase 4 (`OP[6:0] = 0x48`) |
+| `91–97` | 7 | default NOP (`0400` even / `0000` odd) | same | Post-MR18 gap |
+| `98–103` | 6 | `S3 = 7f00, 2400, 7e00, 0400, 0500, 0000` (`S0..S2 = 0`) | same | Repeat NOPs |
+| `104–231` | 128 | `8×` (`8` slots `0000 2000 0000 0400/0000` + `8` slots `0000 1000 0000 0400/0000`) | **same with `S3 \|= 0010`** (`0410/0010`) | 8 WCK toggle cycles |
+| `232–235` | 4 | `S3 = 0400, 0000, 4f00, 1400` (`S0..S2 = 0`) | same | Pre-capture NOP |
+| `236, 237` | 2 | **`0081 0003 0000 0400`**, `0000 0000 0000 0000` | same | Capture strobe 1 |
+| `238, 239` | 2 | `S3 = 6f00, 0800` (`S0..S2 = 0`) | same | Inter-capture repeat NOP |
+| `240, 241` | 2 | **`0000 0003 0000 0400`**, `0000 0000 0000 0000` | same | Capture strobe 2 |
+| `242–247` | 6 | `S3 = 6f00, 0800, 1e80, 0000, 0500, 0000` (`S0..S2 = 0`) | same | Post-capture repeat NOP |
+| `248, 249` | 2 | `S3 = 7f00, 2400` (`S0..S2 = 0`) | same | Repeat NOP |
+| `250–302` | 53 | default NOP (`0400` even / `0000` odd) | same | Pre-exit-MR18 gap |
+| `303–318` | 16 | `S0 = 6c58`, `S3 = 0400/0000` | **`S0 = ac58`, `S3 = 0410/0010`** | `MR18 = 0x80` phase 1 |
+| `319–334` | 16 | **`S0 = 4912`**, `S3 = 0400/0000` | **`S0 = 8912`, `S3 = 0410/0010`** | `MR18 = 0x80` phase 2 (`MR18 = 0x12`) |
+| `335–350` | 16 | `S0 = 6448`, `S3 = 0400/0000` | **`S0 = a448`, `S3 = 0410/0010`** | `MR18 = 0x80` phase 3 (`OP[7] = 1`) |
+| `351–373` | 23 | default NOP (`0400` even / `0000` odd) | same | `MR18 = 0x80` phase 4 (`OP[6:0] = 0`, 16 slots) + 7 NOPs |
+| `374, 375` | 2 | `0000 0000 0000 7f00`, `0000 0000 0000 2400` | same | End of sequence (stop = `375`) |
+
+- **Part B `bc`/`bd` and delay-latch behavior**:
+  - `CSR[0x01<d>0bc]` and `CSR[0x01<d>0bd]` are **not used in WrLvl Part B** and remain **`0x0000` both before and at lock** because the 19-entry WrLvl table sets `CSR[0x01f0b3] = 0x0000` and `CSR[0x01f0b4] = 0x0000` (masking the per-dbyte summary registers). Evaluate lock strictly from lane-0 **`CSR[0x01<d>0b7]`** (`prev_b7 != 0` → `cur_b7 == 0`).
+  - **No separate delay-latch step** is required during the Part B sweep beyond writing lane-broadcast **`CSR[0x01<d>f<0x2a+rank>]`**, issuing the 5-write sticky clear on **`CSR[0x01f0bb]`**, and pulsing **`CSR[0x020079] = 1 -> 0`** before the next one-shot.
 
 <a id="diagnostic"></a>
 

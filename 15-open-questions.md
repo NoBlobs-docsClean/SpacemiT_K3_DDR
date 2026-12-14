@@ -13,10 +13,7 @@ This chapter catalogs the structural, behavioral, and hardware details that are 
 
 ## WrLvl and RDC follow-up at 6400 MT/s
 
-- **AK1.** The [feedback sequence and MR18 pairs](appendix-wrlvl-rdc.md#ak1)
-  cover both ranks. Confirm the rank-one Part A payload and the full
-  Part B words for the measured 376-slot window. A change in feedback
-  alone does not demonstrate Part B lock.
+- **AK1 (Resolved).** The [feedback sequence and MR18 pairs](appendix-wrlvl-rdc.md#ak1), rank-one Part A (`slots 0–25`) and 1D RDC (`slots 200–217`) differences, `CSR[0x02003f]` derivation from `CSR[0x020037] & 0x003f`, and the complete verified both-rank Part B payload (`slots 0–375`, including `4912`/`8912` for `MR18` and `bc`/`bd`/delay-latch behavior) are now documented in [appendix-wrlvl-rdc.md](appendix-wrlvl-rdc.md#aj2) and [07-training-behavior.md](07-training-behavior.md).
 - **AJ2.** The [slot 210 experiment](appendix-wrlvl-rdc.md#diagnostic)
   isolated a timing effect after the programmed stop. Validate the
   four-halfword clear on the independent ten-slot implementation for

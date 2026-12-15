@@ -3,7 +3,7 @@
 
 [Training behavior](07-training-behavior.md) · [ACSM encoding](appendix-acsm-encoding.md) · [Index](README.md)
 
-# WrLvl and RDC at 6400 MT/s (AK1, AJ2, AL1, AM1, AN1, AN2, and AN3)
+# WrLvl and RDC at 6400 MT/s (AK1, AJ2, AL1, AM1, AN1, AN2, AN3, and AN4)
 
 K3, 16 GB LPDDR5, two ranks per channel, frequency ratio 4,
 `SequenceCtrl = 0x100f`, both PHY controllers. Slot numbers are decimal
@@ -309,20 +309,20 @@ Default 1D `RdDQS` (`Pattern = 4`) uses pattern **`0xa536`** with per-lane inver
    | `ff / ff` | `ffff` | `0 / N` | `N / 0` | `0 / N` |
 
 5. **Complete 5-MRW setup at ratio 4 (`slots 0–19`, stop slot = `19`, `0x020022 = 0`, `0x020023 = 19`, `0x020027 = 0`)**:
-   - Each MRW pair (`8` DFI clocks) is followed by a 2-slot repeat-NOP with `r = 2` (`0000 0000 0000 2b00` / `0000 0000 0000 0000`) covering the remaining `26` DFI clocks (`34` DFI clocks total):
+   - Each 2-slot MRW pair is followed by a 2-slot repeat-NOP with **`r = 15 = 0x0f`** (**`0000 0000 0000 7b00` / `0000 0000 0000 0400`**), covering the remaining `32` DFI clocks (`34` DFI clocks total; do **not** use `2b00 / 0000` (`r = 2`), which is 5× too short and violates `tMRW`):
 
    | Slots | Role | Rank 0 (`cs = 1`, `S0..S3` / `S4..S7`) | Rank 1 (`cs = 2`, `S0..S3` / `S4..S7`) |
    |---|---|---|---|
    | `0–1` | `MR20 = 0x02` | `4a58 0000 0000 0000` / `4108 0000 0000 0000` | `8a58 0000 0000 0010` / `8108 0000 0000 0010` |
-   | `2–3` | `tMRW` NOP (`r = 2`) | `0000 0000 0000 2b00` / `0000 0000 0000 0000` | same |
+   | `2–3` | `tMRW` NOP (`r = 15`) | `0000 0000 0000 7b00` / `0000 0000 0000 0400` | same |
    | `4–5` | `MR33 = 0x36` | `50d8 0000 0000 0000` / `5b08 0000 0000 0000` | `90d8 0000 0000 0010` / `9b08 0000 0000 0010` |
-   | `6–7` | `tMRW` NOP (`r = 2`) | `0000 0000 0000 2b00` / `0000 0000 0000 0000` | same |
+   | `6–7` | `tMRW` NOP (`r = 15`) | `0000 0000 0000 7b00` / `0000 0000 0000 0400` | same |
    | `8–9` | `MR34 = 0xa5` | `5158 0000 0000 0000` / `52c8 0000 0000 0000` | `9158 0000 0000 0010` / `92c8 0000 0000 0010` |
-   | `10–11` | `tMRW` NOP (`r = 2`) | `0000 0000 0000 2b00` / `0000 0000 0000 0000` | same |
+   | `10–11` | `tMRW` NOP (`r = 15`) | `0000 0000 0000 7b00` / `0000 0000 0000 0400` | same |
    | `12–13` | `MR31 = 0xaa` | `4fd8 0000 0000 0000` / `5548 0000 0000 0000` | `8fd8 0000 0000 0010` / `9548 0000 0000 0010` |
-   | `14–15` | `tMRW` NOP (`r = 2`) | `0000 0000 0000 2b00` / `0000 0000 0000 0000` | same |
+   | `14–15` | `tMRW` NOP (`r = 15`) | `0000 0000 0000 7b00` / `0000 0000 0000 0400` | same |
    | `16–17` | `MR32 = 0xaa` | `5058 0000 0000 0000` / `5548 0000 0000 0000` | `9058 0000 0000 0010` / `9548 0000 0000 0010` |
-   | `18–19` | `tMRW` NOP (`r = 2`) | `0000 0000 0000 2b00` / `0000 0000 0000 0000` | same |
+   | `18–19` | `tMRW` NOP (`r = 15`) | `0000 0000 0000 7b00` / `0000 0000 0000 0400` | same |
 
    - **`MR46` is omitted unconditionally during 1D `RdDQS`** (it is only written during DBI / lane-8 write training).
 6. **Exact CSR sequence between outer `4e`/`4f` steps and inner RDC taps**:
@@ -351,6 +351,23 @@ Default 1D `RdDQS` (`Pattern = 4`) uses pattern **`0xa536`** with per-lane inver
    - Subsequent MRWs can replace `MR33/34/31/32` immediately after any completed RDC burst (`0x020021 != 0`, `0x020020 = 0`); there is no one-time lock-out or special unlock sequence.
 6. **`0x01f0bb` pulse visibility on `b7`/`b8`**:
    - Training issues `CSR[0x01f0bb] = 0x03ff → 0x0000` after reading `b7` and before the next launch, and never reads `b7`/`b8` in between. Whether `b7`/`b8` clear immediately upon the `0x01f0bb` pulse or only re-latch on the next launch is **not established** without a direct readback immediately before and after the `0x01f0bb` pulse.
+
+<a id="an4"></a>
+
+## AN4 — MRW delivery and dbyte 1 capture
+
+- **Correction to AN2.5 `tMRW` NOP (MRW delivery)**:
+  - Direct ACSM SRAM readback of the 5-MRW setup (`slots 0–19`, stop = `19`) on the reference board shows **`0000 0000 0000 7b00` / `0000 0000 0000 0400`** (`r = 15 = 0x0f`, 32 DFI clocks) in slots `2–3, 6–7, 10–11, 14–15, 18–19`, **not** `2b00 / 0000` (`r = 2`). Using `2b00 / 0000` makes the inter-MRW spacing 5× too short and violates `tMRW`.
+- **Expected `0x01<d>020`/`0x01<d>021` (`RxEn`) values and inter-dbyte skew on this board (`6400 MT/s`)**:
+
+  | Controller | `010020` | `011020` | `012020` | `013020` | `010021` | `011021` | `012021` | `013021` | Inter-dbyte skew |
+  |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+  | PMU0 | `0451..0453` | `0477` | `0471..0473` | `044f..0451` | `0453..0459` | `0477..047d` | `0471..0473` | `044f..0451` | `0x24..0x2c` (36–44 steps) |
+  | PMU1 | `0453..0457` | `0463` | `048b..048f` | `0473..0477` | `044d..044f` | `0455..0459` | `048b` | `046f` | `0x38..0x3e` (56–62 steps) |
+
+  - All four dbytes sit tightly within **`0x044d..0x048f`**. A dbyte 1 commit of `04e1` (`+0x6a` late relative to `0477`, or `04a1` still `+0x2a` late) lies well outside the board's `0x24..0x2c` PMU0 inter-dbyte skew and misses the RDC capture gate.
+- **Per-dbyte gating CSRs at the first 1D RDC launch**:
+  - Valid capture requires `0x01<d>020`/`0x01<d>021` within the trained window above, `0x01<d>056 = 0x0001`, `0x01<d>0a7 = 0x0000`, `0x01<d>0b0 = 0x0034`, `0x01<d>0b1 = 0x0001`, `0x01<d>0b3 = 0x0001`, `0x01<d>0b4 = 0x0001`, `0x01<d>fb5 = 0x2801` (Pass 1) / `0x1401` (Pass 2), `0x01<d>00a = 0x0001`, and `0x01<d>001 | pstate = 0x0000`. `0x01<d>0aa` is only the live `RxEn` tracker and is inactive during 1D RDC once `0x01f0a7 = 0`.
 
 <a id="diagnostic"></a>
 

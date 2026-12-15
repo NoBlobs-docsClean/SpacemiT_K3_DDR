@@ -3,7 +3,7 @@
 
 [Training behavior](07-training-behavior.md) · [ACSM encoding](appendix-acsm-encoding.md) · [Index](README.md)
 
-# WrLvl and RDC at 6400 MT/s (AK1, AJ2, AL1, AM1, AN1–AN6)
+# WrLvl and RDC at 6400 MT/s (AK1, AJ2, AL1, AM1, AN1–AN7)
 
 K3, 16 GB LPDDR5, two ranks per channel, frequency ratio 4,
 `SequenceCtrl = 0x100f`, both PHY controllers. Slot numbers are decimal
@@ -404,6 +404,17 @@ Default 1D `RdDQS` (`Pattern = 4`) uses pattern **`0xa536`** with per-lane inver
 - **`S3`/`S7` companion bits on the `RxEn` MRW slots**:
   - **Rank 0 (`cs = 1`)**: **`S3 = 0x0000`, `S7 = 0x0000`** (no companion bits set).
   - **Rank 1 (`cs = 2`)**: **`S3 = 0x0010`, `S7 = 0x0010`** (only bit 4 = `0x0010`; no other companion bits are set on either burst).
+
+<a id="an7"></a>
+
+## AN7 — Phase 1 routing after AN6
+
+- **Single-channel gating across Phases 1–3**: **yes** — single-channel gating (`0x020072/73/7e/7a = 0003/0000/0000/00f0` for ChA; `0000/0003/0000/000f` for ChB, + `0x02f0a0` pulse) is set once per unit (`ChA R0 → ChB R0 → ChA R1 → ChB R1`) and maintained unchanged through all three `RxEn` phases.
+- **Expected CSR values immediately before the first 97 bursts (`6400 MT/s`)**:
+  - Banked `0x02002a = 0x0001`, `0x020037 = 0x041c`, `0x020041 = 0x0001`.
+  - Per-dbyte `a7 / b1 / b9 / ba = 0x0200 / 0x0182 / 0x0001 / 0x0001` on every active dbyte.
+- **Writes after the two MRW blocks**: **only `CSR[0x01f0b9] = 0x0001` and `CSR[0x01f0ba] = 0x0001`** are written between the pattern 5-MRW burst and the 97-burst Phase 1 launch (around loading the Phase 1 slot-0 burst). No other routing or tracker CSR is reapplied after the MRW blocks.
+- **Temporary SRAM write gate**: restoring the host SRAM/CSR access gate (`0x0d0000 = 0 → 1`) does **not** affect slot 0 tracking after restoration, and `0x02002a` stays `1` throughout `RxEn`.
 
 <a id="diagnostic"></a>
 

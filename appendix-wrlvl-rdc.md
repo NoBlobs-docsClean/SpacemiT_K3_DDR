@@ -3,7 +3,7 @@
 
 [Training behavior](07-training-behavior.md) · [ACSM encoding](appendix-acsm-encoding.md) · [Index](README.md)
 
-# WrLvl and RDC at 6400 MT/s (AK1, AJ2, AL1, AM1, AN1–AN11)
+# WrLvl and RDC at 6400 MT/s (AK1, AJ2, AL1, AM1, AN1–AN12)
 
 K3, 16 GB LPDDR5, two ranks per channel, frequency ratio 4,
 `SequenceCtrl = 0x100f`, both PHY controllers. Slot numbers are decimal
@@ -505,6 +505,45 @@ Measured `0x01<d>0aa` (`RxEn` delay) and `0x01<d>0b7`/`0x01<d>0b8` (`b7`/`b8` co
 
 - On PMU1 `ChA R0`/`ChA R1`, the `b7`/`b8` sequence is identical to PMU0 (`0/8 ↔ 8/0` on `0..11`, 3× `0/8` on `12..14`).
 - On PMU1 `ChB R0`/`ChB R1`, `d2` starts one coarse step lower (`04xx` vs `08xx` on `d3`): `d3` locks at `pass 14` (`4412` / `4410`) and remains frozen with `0/8` on passes `15..16`, while `d2` continues alternating through `pass 13` (`8/0`) and locks with 3× `0/8` on `passes 14, 15, 16` (`442a` / `4426`).
+
+<a id="an12"></a>
+
+## AN12 — WrLvl Part B seed conversion, LPCA MR12, and Rank-1 DevInit MRWs
+
+### WrLvl Part A → Part B `0x01<d>02a/2b` conversion and progression
+
+- **Software conversion before `+0x20` (no hardware transfer)**: when transferring Part A's `0x01<d>0aa` (`coarse` in `[15:10]`, `fine` in `[5:0]`) to `0x01<d>02a/2b` (`coarse` in `[11:6]`, `fine` in `[5:0]`), software converts the coarse field **before** writing `0x01<d>02a/2b`:
+  `val_2a = ((raw_aa & 0xfc00) >> 4) | (raw_aa & 0x03ff)`.
+- Subsequent Part B operations (`+0x20` before sync, `% (DfiFreqRatio << 6)` = `% 0x100` after sync, `+0x80` coarse search, and `-0x20` on lock) operate directly on `0x01<d>02a/2b` in `[10:6]`/`[5:0]` format.
+
+| Stage (PMU0 R0 example) | Dbyte 0 (`01002a`) | Dbyte 1 (`01102a`) | Dbyte 2 (`01202a`) | Dbyte 3 (`01302a`) |
+|---|---:|---:|---:|---:|
+| Raw Part A `0x01<d>0aa` | `2000` | `1c18` | `1c2a` | `200a` |
+| After Part A write (converted) | `0200` | `01d8` | `01ea` | `020a` |
+| Before sync (`+ 0x20`) | `0220` | `01f8` | `020a` | `022a` |
+| After normalization (`% 0x100`) | `0020` | `00f8` | `000a` | `002a` |
+| At Part B lock (before `- 0x20`) | `0220` | `01f8` | `020a` | `022a` |
+| Final committed (`- 0x20`) | `0200` | `01d8` | `01ea` | `020a` |
+
+### LPCA `MR12` and Rank-1 `DevInit` MRW descriptors at `6400 MT/s`
+
+- **Channel selection**: single-channel gating per `(channel, rank)` unit (`ChA`: `020072/73/7e/7a = 0003/0000/0000/00f0`; `ChB`: `0000/0003/0000/000f`; each with a 32-DFI-clock `0x02f0a0` pulse), restored to both channels (`0003/0003/0000/0000`) afterward. Ranks are addressed individually (`cs = 1` for Rank 0, `cs = 2` for Rank 1).
+- **Clock mode and descriptor format during `DevInit` / `LPCA` (`mult_en = 1`, `MsgMisc[3] = 0`)**:
+  - Uses the **low-speed CA clock mode** (`0x02007a = 0x00ff`, `0x020042 = 0x0108`, `0x020044 = 0x0006`, `0x02002a = 0x0001`, `0x020041 = 0x0000` at `6400 MT/s`, wait 11 µs, restore `0x02007a/7e`; restored to `0x020042 = 0`, `0x020044 = 0`, wait 11 µs on exit).
+  - Leading NOP: `0000 0000 0000 4b00` / `0000 0000 0000 0000` (5 low-speed units).
+  - Each MRW is **4 slots (16 halfwords)** with `cs_hi = (cs & 3) << 14`, **`s3 = (cs & 2) ? 0x0010 : 0x0000`**, and `f = ((op >> 1) & 0x40) | 0x08`:
+    - Slot 0: `{ cs_hi | 0x2c58, 0000, 0000, s3 }`
+    - Slot 1: `{ ((ma & 0x7f) << 7) | (ma & 0x7f), 0000, 0000, 0000 }`
+    - Slot 2: `{ cs_hi | (f << 7) | f, 0000, 0000, s3 }`
+    - Slot 3: `{ ((op & 0x7f) << 7) | (op & 0x7f), 0000, 0000, 0000 }`
+  - Example `MR12` (`ma = 0x0c`, `op = 0x27`):
+    - **Rank 0 (`cs = 1`)**: `6c58 0000 0000 0000` / `060c 0000 0000 0000` / `4408 0000 0000 0000` / `13a7 0000 0000 0000`
+    - **Rank 1 (`cs = 2`)**: `ac58 0000 0000 0010` / `060c 0000 0000 0000` / `8408 0000 0000 0010` / `13a7 0000 0000 0000`
+  - Trailing delay after each low-speed MRW: `0000 0000 0000 5b00` / `0000 0000 0000 0000` (6 low-speed units) for general MRs (including `MR12`); `MR16` uses `0000 0000 0000 7b00` / `0000 0000 0000 0800` (24 units) before `5b00 / 0000`.
+- **High-speed clock mode (`mult_en = 0` or `MsgMisc[3] = 1`, `0x020042 = 0`, `0x020044 = 0`)**:
+  - Uses standard **2-slot MRWs** with **`S3 = S7 = 0x0010` whenever `cs & 2` is set** (both `cs = 2` Rank 1 and `cs = 3` both ranks), and `S3 = S7 = 0x0000` for `cs = 1` (Rank 0).
+  - Example `MR12` (`ma = 0x0c`, `op = 0x27`): Rank 0 `4658 0000 0000 0000` / `5388 0000 0000 0000`; Rank 1 `8658 0000 0000 0010` / `9388 0000 0000 0010`.
+  - Trailing delay at `6400 MT/s`: **`0000 0000 0000 0b00` / `0000 0000 0000 0800`** (`r = 16`, 34 DFI clocks; not `2b00 / 0000`).
 
 <a id="diagnostic"></a>
 

@@ -3,7 +3,7 @@
 
 [Training behavior](07-training-behavior.md) · [ACSM encoding](appendix-acsm-encoding.md) · [Index](README.md)
 
-# WrLvl and RDC at 6400 MT/s (AK1, AJ2, AL1, AM1, AN1, and AN2)
+# WrLvl and RDC at 6400 MT/s (AK1, AJ2, AL1, AM1, AN1, AN2, and AN3)
 
 K3, 16 GB LPDDR5, two ranks per channel, frequency ratio 4,
 `SequenceCtrl = 0x100f`, both PHY controllers. Slot numbers are decimal
@@ -230,8 +230,8 @@ Default 1D `RdDQS` (`Pattern = 4`) uses pattern **`0xa536`** with per-lane inver
 | `070064` (`07f064`) | `ffff` | **`007f`** | **7-bit (`[6:0]`)**, upper 9 bits unimplemented (read `0`) |
 | `070065` (`07f065`) | `01ff` | `01ff` | 9-bit (`[8:0]`), enable all 9 lanes |
 | `0700d6`, `0700d7` | `0000`, `0000` | `0000`, `0000` | Cleared for `Pattern = 4` (`0x0100` only for 2D `Pattern = 0/8`) |
-| `07<l>024..2b` (`l ∈ {0, 2, 4, 6, 8}`) | `a536` | `a536` | All 8 words, non-inverted lanes |
-| `07<l>024..2b` (`l ∈ {1, 3, 5, 7}`) | `5ac9` | `5ac9` | All 8 words, inverted odd lanes (`~0xa536 & 0xffff`) |
+| `070<l>24..2b` (`l ∈ {0, 2, 4, 6, 8}`) | `a536` | `a536` | All 8 words, non-inverted lanes (lane in bits `[11:8]`) |
+| `070<l>24..2b` (`l ∈ {1, 3, 5, 7}`) | `5ac9` | `5ac9` | All 8 words, inverted odd lanes (`~0xa536 & 0xffff`) |
 
 <a id="am1"></a>
 
@@ -260,7 +260,7 @@ Default 1D `RdDQS` (`Pattern = 4`) uses pattern **`0xa536`** with per-lane inver
 
 ### PG pattern words, latching, and `MR33`/`MR34` bit ordering
 
-- **Expected comparator words**: per-lane **`CSR[0x07<l>024..0x07<l>02b]`** (`8` halfwords per lane `l = 0..8`; broadcast `0x07f024..2b`), with `CSR[0x07f060] = 0x0085` written after the pattern words. Updates to `0x07<l>024..2b` take effect **live on the next ACSM launch** with no extra commit pulse.
+- **Expected comparator words**: per-lane **`CSR[0x070<l>24..0x070<l>2b]`** (`8` halfwords per lane `l = 0..8`; lane index in bits `[11:8]`; lane-broadcast **`0x070f24..2b`**, **not** `0x07f024..2b`), with `CSR[0x07f060] = 0x0085` written after the pattern words. Updates to `0x070<l>24..2b` take effect **live on the next ACSM launch** with no extra commit pulse.
 - **Bit and edge ordering**: `pattern = (MR34 << 8) | MR33` (`0xa536` for `MR33 = 0x36`, `MR34 = 0xa5`; inverted to `0x5ac9` on lanes with `MR31`/`MR32` bit `= 1`). **Bit 0 of `MR33` (`pattern[0]`) is UI0 (the first captured UI)**, ascending through `MR33[7]` = UI7, `MR34[0]` = UI8, to `MR34[7]` = UI15.
   - Even bits (`UI0, 2, 4, 6, 8, 10, 12, 14`) belong to the **rising edge (`RxClkT`, `10`/`11`)** selected by `0x01<d>fb5 = 0x2801`.
   - Odd bits (`UI1, 3, 5, 7, 9, 11, 13, 15`) belong to the **falling edge (`RxClkC`, `12`/`13`)** selected by `0x01<d>fb5 = 0x1401`.
@@ -280,7 +280,7 @@ Default 1D `RdDQS` (`Pattern = 4`) uses pattern **`0xa536`** with per-lane inver
   2. Load the 5 MRWs (`MR20 = 0x02`, `MR33`, `MR34`, `MR31`, `MR32`) starting at **slot `0`** with `tMRW` spacing **`0x22` (34 DFI clocks)** between commands.
   3. Launch one-shot (`0x020027 = 0`, wait **6 DFI clocks**, set banked stop `0x020023 = stop_slot`, set `0x020020 = 1`, poll `0x020021 != 0`, clear `0x020020 = 0`).
   4. Program the PG CSRs (`0x07xxxx`), load the 18-slot `RDC` burst in **slots `200..217`** (disjoint from the MRW slots), set `0x01f0b3/b4 = 1`, `0x01f0b0 = 0x0034`, `0x01f0b1 = 1`, pulse `0x02f0a0` (`1`, 32 DFI clocks, `0`), write `0x01<d>fb5` (`0x2801`/`0x1401`), set banked `0x020022 = 200` and `0x020023 = 217`, clear `0x01f0bb = 0`, and launch (`0x020027 = 0x000f`, wait 6 DFI clocks, `0x020020 = 1`, poll `0x020021 != 0`, clear `0x020020 = 0`).
-- **Verifying active `MR33`/`MR34` per rank**: `MR33` and `MR34` are write-only in LPDDR5 and are verified via `RDC` itself. Issue `MRW` to a **single rank** (`cs_mask = 0x05` for R0 or `0x0a` for R1, or single-channel `0x01`/`0x02`/`0x04`/`0x08`) with `MR31 = MR32 = 0x00`, clear `0x01f0bb = 0`, and run `RDC` on that rank with `0x07<l>024..2b` held fixed: inverting `MR33`/`MR34` (`0x36/0xa5` ↔ `0xc9/0x5a`, or `0x00/0x00` ↔ `0xff/0xff`) must swap `b7` and `b8` (`b7_new ≈ b8_old`) on the target rank while leaving the non-target rank unchanged.
+- **Verifying active `MR33`/`MR34` per rank**: `MR33` and `MR34` are write-only in LPDDR5 and are verified via `RDC` itself. Issue `MRW` to a **single rank** (`cs_mask = 0x05` for R0 or `0x0a` for R1, or single-channel `0x01`/`0x02`/`0x04`/`0x08`) with `MR31 = MR32 = 0x00`, clear `0x01f0bb = 0x03ff → 0x0000`, and run `RDC` on that rank with `0x070<l>24..2b` held fixed: inverting `MR33`/`MR34` (`0x36/0xa5` ↔ `0xc9/0x5a`, or `0x00/0x00` ↔ `0xff/0xff`) must swap `b7` and `b8` (`b7_new ≈ b8_old`) on the target rank while leaving the non-target rank unchanged.
 
 <a id="an2"></a>
 
@@ -301,7 +301,7 @@ Default 1D `RdDQS` (`Pattern = 4`) uses pattern **`0xa536`** with per-lane inver
 4. **Constant-pattern truth table (`MR31 = MR32 = 0x00`, `N` compared beats)**:
    - Hold PG fixed (`0x0000`) and flip DRAM `MR33/34` (`0x00/0x00` ↔ `0xff/0xff`) to verify reception; changing both together preserves `0 / N` on a working line:
 
-   | `MR33/34` | PG (`07<l>024..2b`) | Working line (`b7 / b8`) | Stuck-low / unreceived (`b7 / b8`) | Stuck-high (`b7 / b8`) |
+   | `MR33/34` | PG (`070<l>24..2b`) | Working line (`b7 / b8`) | Stuck-low / unreceived (`b7 / b8`) | Stuck-high (`b7 / b8`) |
    |---|---|---|---|---|
    | `00 / 00` | `0000` | `0 / N` | `0 / N` | `N / 0` |
    | `00 / 00` | `ffff` | `N / 0` | `N / 0` | `0 / N` |
@@ -328,6 +328,29 @@ Default 1D `RdDQS` (`Pattern = 4`) uses pattern **`0xa536`** with per-lane inver
 6. **Exact CSR sequence between outer `4e`/`4f` steps and inner RDC taps**:
    - **Per outer Vref step** (`4e` in Pass 1 / `4f` in Pass 2): write `4e` or `4f` → wait **300 ns** → write `CSR[0x01f001 | pstate] = 0x0000` → write initial `start_packed[d]` to `CSR[0x01<d>f<10|11|12|13> | pstate]` → issue **one** `CSR[0x02f0a0]` pulse (`1`, wait 32 DFI clocks, `0`) → write `CSR[0x01<d>fb5]` (`0x2801` / `0x1401`) → set banked `0x020022 = 200`, `0x020023 = 217`.
    - **Per inner delay tap**: launch RDC (`0x020027 = 0x000f`, wait 6 DFI clocks, `0x020020 = 1`, poll `0x020021 != 0`, `0x020020 = 0`) → write next packed delay to `CSR[0x01<d>f<10|11|12|13> | pstate]` → read per-lane `CSR[0x01<d><l>b7]` → clear counters with the **two-write pulse `CSR[0x01f0bb] = 0x03ff` → `0x0000`**. **No `0x02f0a0` pulse** and **no `0x020079` pulse** are needed between inner taps.
+
+<a id="an3"></a>
+
+## AN3 — RDC reception after AN2
+
+1. **Rank-specific `200–217` words, channel gate readbacks, and PG replay**:
+   - The exact Rank 0 and Rank 1 words for slots `200–217` are tabulated in [AJ2](#aj2) (`204, 208, 209, 210, 212` differ between ranks).
+   - Direct channel-gate readbacks at the first passing 1D RDC launch are **`0x020072 = 0x0003`, `0x020073 = 0x0003`, `0x02007e = 0x0000`, `0x02007a = 0x0000`**.
+   - MRWs do not clear PG CSRs; replaying PG setup between ranks is not required if all 9 lanes (`0x070024..0x07082b`) and `0x07f060 = 0x0085`, `0x07f065 = 0x01ff` are already programmed and unchanged.
+2. **Group `0x07` lane-broadcast address (`0x070f24..2b`, not `0x07f024..2b`)**:
+   - In group `0x07`, the **lane index is in bits `[11:8]`** (`0x070<l>24..2b` for `l = 0..8`, ARC `0x900e0048 + l * 0x200`), **not** bits `[15:12]`.
+   - The lane-broadcast address covering all 9 lanes (`72` words) is **`0x070f24..0x070f2b`** (`ARC 0x900e1e48..56`), with no separate broadcast enable required (clear `0x07f065 = 0` before programming, then set `0x07f065 = 0x01ff` and `0x07f060 = 0x0085` last).
+   - Writing `0x07f024..2b` has `l = 0` in bits `[11:8]`, so it updates **only lane 0 (`8` words)** and leaves lanes `1–8` (`64` words) untouched.
+3. **Distinguishing an ineffective MRW from missing RDC data**:
+   - The PHY exposes no hardware MRW-acknowledge status register (`0x020021` only confirms ACSM shift-out completion).
+   - If flipping PG `0x070<l>24..2b` (`0x0000` ↔ `0xffff`) gives `b7/b8 = 0/N` and `N/0` regardless of `MR33/34`, the dbyte is sampling constant `0`s (missing/ungated RDC data).
+   - If `b7` is intermediate (`0 < b7 < N`) and swaps with `b8` on PG inversion, yet never changes when `MR33/34` changes (`00/00` ↔ `ff/ff`), RDC data is arriving and the MRW sequence itself is ineffective (verify `0x020022 = 0`, `0x020023 = 19`, `0x020027 = 0`, `0x020041/42/44 = 0`, `0x02003d/3e/3f = 1004/1004/0414`, `0x020072/73/7e/7a = 3/3/0/0` + `0x02f0a0` pulse, and direct ACSM SRAM readback at `0x041000..0x04104f`).
+4. **Channel/rank selectors for constant-pattern reception**:
+   - No additional channel or rank selectors are required beyond `0x020072/73/7e/7a = 0003/0003/0000/0000` (+ `0x02f0a0` pulse) and the ACSM `S0[15:14]`/`S4[15:14]` + `S3/S7[4]` fields (`cs = 1` for R0, `cs = 2` for R1).
+5. **Replacing `MR33/34` with subsequent MRWs**:
+   - Subsequent MRWs can replace `MR33/34/31/32` immediately after any completed RDC burst (`0x020021 != 0`, `0x020020 = 0`); there is no one-time lock-out or special unlock sequence.
+6. **`0x01f0bb` pulse visibility on `b7`/`b8`**:
+   - Training issues `CSR[0x01f0bb] = 0x03ff → 0x0000` after reading `b7` and before the next launch, and never reads `b7`/`b8` in between. Whether `b7`/`b8` clear immediately upon the `0x01f0bb` pulse or only re-latch on the next launch is **not established** without a direct readback immediately before and after the `0x01f0bb` pulse.
 
 <a id="diagnostic"></a>
 

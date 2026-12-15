@@ -3,7 +3,7 @@
 
 [Training behavior](07-training-behavior.md) · [ACSM encoding](appendix-acsm-encoding.md) · [Index](README.md)
 
-# WrLvl and RDC at 6400 MT/s (AK1, AJ2, AL1, AM1, AN1–AN8)
+# WrLvl and RDC at 6400 MT/s (AK1, AJ2, AL1, AM1, AN1–AN9)
 
 K3, 16 GB LPDDR5, two ranks per channel, frequency ratio 4,
 `SequenceCtrl = 0x100f`, both PHY controllers. Slot numbers are decimal
@@ -424,6 +424,44 @@ Default 1D `RdDQS` (`Pattern = 4`) uses pattern **`0xa536`** with per-lane inver
 - **Direct readback and gate toggling**: direct readback from `0x90082000 + 2 * word_idx` is valid while `0x02002a = 1` and `0x020041 = 1`. Temporarily toggling `0x020041`/`0x02002a` and `0x020037[6]` before launch does not introduce persistent tracking error after restoration.
 - **Load-to-launch timing**: there is **no maximum time limit** between loading ACSM SRAM blocks and launching bursts; only the minimum **6 DFI clocks** between writing `CSR[0x020027]` and setting `CSR[0x020020] = 1` is required.
 - **`b7`/`b8` while `0x01f0b1 = 0x0182` and Phase 1 detector input**: the Phase 1 hardware `RxEn` phase detector samples the **incoming `RDQS_t` strobe directly**, **independently of the PG expected words (`0x070<l>24..2b`)**. Although `b7`/`b8` still accumulate the 8-beat comparison windows (`97 × 8 = 776` beats, plus `8` on the post-`+0x20` single burst), they are **not read or used** during Phase 1; only Phase 2 (`0x01f0b1 = 0x0081`, `0x01f0b3/b4 = 0x01ff`, `0x01f0b0 = 0x0030`) uses `b7`.
+
+<a id="an9"></a>
+
+## AN9 — RDQS_t input, per-unit RxEn lifecycle, and Phase 2 re-evaluation
+
+### Per-dbyte `RDQS` input and receiver-enable CSRs at Phase 1 entry (`6400 MT/s`, PMU0)
+
+| CSR | Dbyte 0 | Dbyte 1 | Dbyte 2 | Dbyte 3 | Role |
+|---|---:|---:|---:|---:|---|
+| `0x01<d>0a3` | `0b33` | `0b3f` | `0b33` | `0b3f` | Per-dbyte RX/RDQS termination & receiver control (odd dbytes set bits `[3:2]`) |
+| `0x01<d>00f` | `1089` | `1089` | `1089` | `1089` | Receiver mode & enable |
+| `0x01<d>000` | `0005` | `0005` | `0005` | `0005` | Dbyte mode |
+| `0x01<d>00a` | `0000` | `0000` | `0000` | `0000` | Cleared at unit entry; restored to `1` in unit teardown |
+| `0x01<d>005`, `0x01<d>00b` | `0000` | `0000` | `0000` | `0000` | WrLvl feedback disabled |
+| `0x01<d>057` | `0001` | `0001` | `0001` | `0001` | Receiver/calibration gate |
+| `0x01<d>0a2` | `0002` | `0002` | `0002` | `0002` | `RxEn` receiver mode (pulsed `0020 → 0000` in teardown) |
+| `0x01<d>0a7` | `0200` | `0200` | `0200` | `0200` | `RxEn` hardware tracker enable (cleared to `0` in teardown) |
+| `0x01<d>0b0`, `0x01<d>0b1` | `0030`, `0182` | `0030`, `0182` | `0030`, `0182` | `0030`, `0182` | Phase 1 tracker mode |
+| `0x01<d>0b5` (lane 0) | `1` (ChA) / `0` (ChB) | `1` (ChA) / `0` (ChB) | `0` (ChA) / `1` (ChB) | `0` (ChA) / `1` (ChB) | **Active dbytes only** — clear `0x01<d>fb5 = 0` on inactive dbytes |
+| `0x01<d>0b9`, `0x01<d>0ba` | `0001`, `0001` | `0001`, `0001` | `0001`, `0001` | `0001`, `0001` | Capture/compare enables (set after pattern 5-MRW) |
+| `0x01<d>0be` (lane 0) | `0001` | `0001` | `0001` | `0001` | Lane-0 feedback select (`0x01ffbe = 0`, `0x01f0be = 1`) |
+| `0x03f084`, `0x02f059` | `0000`, `0003` | — | — | — | Global `RxEn` routing/enable (restored to `1`, `0` in teardown) |
+
+- **Direct strobe indicator & missing strobe vs constant polarity**: no separate hardware CSR exposes raw `RDQS_t` activity or sampled level independently of `0x01<d>0aa` and `b7`/`b8`. A missing strobe fails to produce the alternating `b7/b8` `0/8 ↔ 8/0` progression in Phase 2 (`b1 = 0x0081`, `b3/b4 = 0x01ff`, `b0 = 0x0030`); when Phase 2 captures `8` beats per sample and locks cleanly, a monotonic `-1`/burst decrement in Phase 1 (`0800 → 003f` / `001f`) indicates the initial gate phase (`0800`) sampled the high half of `RDQS_t` rather than a missing strobe.
+
+### Phase 2 early 3-match re-evaluation
+
+- Phase 2 uses **only `(hist[d] & 7) == 0`** (3 consecutive `b7 == 0` passes) with no extra pass-count qualification.
+- **Keep updating `hist[d]` while any active dbyte on the channel is still stepping**: do **not** permanently freeze a dbyte on its first 3-zero run if the companion dbyte on the same channel is still stepping. Re-evaluating `hist[d] = (hist[d] << 1) | (b7 != 0)` on every pass allows a spurious early 3-zero run to resume `aa += 0x0400` if a subsequent pass returns `b7 != 0`.
+
+### Required per-unit `RxEn` entry, teardown, and `MR10`/`MR18`/`MR46` restore
+
+Execute the complete lifecycle **for every unit (`ChA R0 → ChB R0 → ChA R1 → ChB R1`)**:
+
+1. **Unit entry**: set single-channel gating (`0x020072/73/7e/7a` + 32-DFI-clock `0x02f0a0` pulse); write `0x03f084 = 0`, `0x01f00a = 0`, `0x02002a | pstate = 1`, `0x020041 | pstate = 1`; apply the 16-entry setup table and **clear `0x01<d>fb5 = 0` on inactive dbytes**; issue the 5-write `0x01f0bb` sticky clear and `0x020079 = 1 → 0`.
+2. **Unit MRWs**: issue the temporary 3-MRW burst (`slots 0–11`, stop `11`, NOP `0b00/0800`) with **`MR10 = 0x59` unconditionally** (exact value, not ORed with the shadow), `MR18 = MR18_shadow | 0x10`, `MR46 = 0x00`, followed by the pattern 5-MRW burst (`slots 0–19`, stop `19`, NOP `7b00/0400`: `MR20 = 0x02`, `MR33/34/31/32 = 0x00`).
+3. **Phases 1–3 and commit**: run Phases 1, 2, and 3 and commit `0x01<d>0<0x20 + rank>` for the active channel's dbytes.
+4. **Unit teardown and MR restore (mandatory per unit)**: write `0x01f0a7 = 0`, `0x01f0a2 = 0x0020 → 0x0000`, `0x02f059 = 0`, `0x01f0b1 = 0`, `0x03f084 = 1`, `0x01f00a = 1`, `0x020041 | pstate = 0`, pulse **`0x02f0a0 = 1`, wait 32 DFI clocks, `0`**, and then **issue a closing 3-MRW burst (`slots 0–11`, stop `11`, NOP `0b00/0800`) restoring `MR10`, `MR18`, and `MR46` to their original shadow values (`0x58`, `0x0d`, `0x00` on K3)**. Omitting this restore leaves `MR10 = 0x59` (`RxEn` preamble/postamble) and `MR18[4] = 1` (`WCK Always On`) active during subsequent units and `1D RdDQS`.
 
 <a id="diagnostic"></a>
 

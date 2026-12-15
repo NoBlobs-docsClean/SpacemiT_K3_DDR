@@ -3,7 +3,7 @@
 
 [Training behavior](07-training-behavior.md) · [ACSM encoding](appendix-acsm-encoding.md) · [Index](README.md)
 
-# WrLvl and RDC at 6400 MT/s (AK1, AJ2, AL1, AM1, AN1, AN2, AN3, and AN4)
+# WrLvl and RDC at 6400 MT/s (AK1, AJ2, AL1, AM1, AN1, AN2, AN3, AN4, and AN5)
 
 K3, 16 GB LPDDR5, two ranks per channel, frequency ratio 4,
 `SequenceCtrl = 0x100f`, both PHY controllers. Slot numbers are decimal
@@ -368,6 +368,33 @@ Default 1D `RdDQS` (`Pattern = 4`) uses pattern **`0xa536`** with per-lane inver
   - All four dbytes sit tightly within **`0x044d..0x048f`**. A dbyte 1 commit of `04e1` (`+0x6a` late relative to `0477`, or `04a1` still `+0x2a` late) lies well outside the board's `0x24..0x2c` PMU0 inter-dbyte skew and misses the RDC capture gate.
 - **Per-dbyte gating CSRs at the first 1D RDC launch**:
   - Valid capture requires `0x01<d>020`/`0x01<d>021` within the trained window above, `0x01<d>056 = 0x0001`, `0x01<d>0a7 = 0x0000`, `0x01<d>0b0 = 0x0034`, `0x01<d>0b1 = 0x0001`, `0x01<d>0b3 = 0x0001`, `0x01<d>0b4 = 0x0001`, `0x01<d>fb5 = 0x2801` (Pass 1) / `0x1401` (Pass 2), `0x01<d>00a = 0x0001`, and `0x01<d>001 | pstate = 0x0000`. `0x01<d>0aa` is only the live `RxEn` tracker and is inactive during 1D RDC once `0x01f0a7 = 0`.
+
+<a id="an5"></a>
+
+## AN5 — Scope of AN4 MRW timing and RxEn tracking
+
+1. **`RxEn` temporary and pattern MRW bursts at ratio 4 (`tMRW = 34` DFI clocks)**:
+   - **Yes** — both MRW bursts before `RxEn` mode 0 require full `tMRW` spacing (do not use `2b00 / 0000`):
+     - **Temporary 3-MRW burst** (`MR10 |= 0x59`, `MR18 |= 0x10`, `MR46 = 0x00`): leading slot **`0`**, stop index **`11`** (`slots 0–11`, `0x020022 = 0`, `0x020023 = 11`, `0x020027 = 0`), with repeat-NOP **`0000 0000 0000 0b00` / `0000 0000 0000 0800`** (`r = 16 = 0x10`, 34 DFI clocks) in slots `2–3, 6–7, 10–11`.
+     - **Pattern 5-MRW burst** (`MR20 = 0x02`, `MR33 = 0x00`, `MR34 = 0x00`, `MR31 = 0x00`, `MR32 = 0x00`): leading slot **`0`**, stop index **`19`** (`slots 0–19`, `0x020022 = 0`, `0x020023 = 19`, `0x020027 = 0`), with repeat-NOP **`0000 0000 0000 7b00` / `0000 0000 0000 0400`** (`r = 15 = 0x0f`, 32 DFI clocks after each 2-slot MRW = 34 DFI clocks total) in slots `2–3, 6–7, 10–11, 14–15, 18–19`.
+2. **Observed `0x01<d>0aa` progression and Phase-2 pass counts on a passing PMU0 run (ChA Rank 0, `6400 MT/s`)**:
+
+   | Stage | Dbyte 0 (`0100aa`) | Dbyte 1 (`0110aa`) | Notes |
+   |---|---:|---:|---|
+   | Initial (`0x01ffaa`) | `0800` | `0800` | Broadcast seed |
+   | After Phase 1 (`97` bursts + `+0x20`, Phase 2 entry) | **`083a`** | **`0c10`** | Both moved **up** (coarse `2` on d0, `3` on d1) |
+   | Phase 2 `pass 8` (`b7/b8 = 0/8`) | `283a` | `2c10` | `b7/b8` alternate `0/8` ↔ `8/0` on passes `0..11` |
+   | Phase 2 `pass 11` (`b7/b8 = 8/0`) | `343a` | `3810` | Last failing pass |
+   | Phase 2 `pass 12..14` (lock: 3× `b7 = 0, b8 = 8`) | `383a → 3c3a →` **`403a`** | `3c10 → 4010 →` **`4410`** | **15 total passes** (locks at pass `14`) |
+   | After Phase 3 (`+0x0800` + `+0x20` + `65` bursts) | **`~4c13`** | **`~4c37`** | Repack − `0x80` → `010020 = 0453`, `011020 = 0477` |
+
+   *(ChB PMU0 committed `012020 = 0471` and `013020 = 044f` correspond to final Phase 3 `aa = 4c31` and `4c0f`.)*
+3. **Coarse = `0` (`001f`) after Phase 1**:
+   - **Not expected.** Starting from `0800`, Phase 1 normally increments `aa` to `083a` / `0c10` (coarse `2`–`3`). Dropping to `001f` means the tracker decremented on all 97 bursts (`-97` fine steps) — update both `RxEn` MRW bursts above so `MR10`, `MR18`, `MR20 = 0x02`, and `MR31..34 = 0` are latched before Phase 1.
+4. **ACSM restart between Phase 1 bursts**:
+   - Restarting the ACSM (`0x020020 = 1 → 0`) does **not** reset `0x01<d>0aa`; the hardware tracker updates `0x01<d>0aa` incrementally in place until explicitly overwritten by software.
+5. **Per-dbyte Phase 1 increment/decrement signal**:
+   - During Phase 1 (`0x01f0a7 = 0x0200`, `0x01f0b1 = 0x0182`, `0x01f0b9/ba = 1`), each dbyte's hardware `RxEn` phase detector samples the **incoming `RDQS_t` level** at the current `0x01<d>0aa` gate delay on each `RDC` burst: one polarity (low/preamble) increments `aa` by `+1` fine step, and the opposite polarity (high) decrements `aa` by `-1` fine step (borrowing across coarse boundaries `0800 → 043f` and `0400 → 003f`).
 
 <a id="diagnostic"></a>
 

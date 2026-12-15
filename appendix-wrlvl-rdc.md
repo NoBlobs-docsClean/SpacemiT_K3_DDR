@@ -3,7 +3,7 @@
 
 [Training behavior](07-training-behavior.md) · [ACSM encoding](appendix-acsm-encoding.md) · [Index](README.md)
 
-# WrLvl and RDC at 6400 MT/s (AK1, AJ2, AL1, AM1, AN1–AN10)
+# WrLvl and RDC at 6400 MT/s (AK1, AJ2, AL1, AM1, AN1–AN11)
 
 K3, 16 GB LPDDR5, two ranks per channel, frequency ratio 4,
 `SequenceCtrl = 0x100f`, both PHY controllers. Slot numbers are decimal
@@ -472,6 +472,39 @@ Execute the complete lifecycle **for every unit (`ChA R0 → ChB R0 → ChA R1 �
   - The `0b33/0b3f`, `1089`, `0005`, and `0001` values previously listed in AN9 were post-training values, not live Phase 1 entry readbacks.
   - Throughout `RxEn` and `RdDQS`, the live values remain **`a3 = 0000 / 000c / 0000 / 000c`**, **`0f = 1006`**, **`00 = 0006`**, and **`57 = 0000`**.
   - The PMU does **not** temporarily restore `a3` or `0f` for `RxEn`: `a3` (`0b33/0b3f`) is restored only at PMU exit, and `0f` (`1089`), `00` (`0005`), and `57` (`0001`) are updated after PMU halt by the host post-training table.
+
+<a id="an11"></a>
+
+## AN11 — Complete RxEn Phase 1/2 reference trace (all four units)
+
+Measured `0x01<d>0aa` (`RxEn` delay) and `0x01<d>0b7`/`0x01<d>0b8` (`b7`/`b8` comparator counters) across all four training units at `6400 MT/s`. Inactive dbytes remain at `0800` throughout each unit.
+
+### PMU0 (`0xcb000000`) — all four units (`15` Phase 2 passes each, `passes 0..14`)
+
+| Unit | Active dbytes | After 97 bursts | After `+0x20` fine step | Phase 2 `pass 0` entry | Phase 2 lock (`pass 14`) |
+|---|---|---:|---:|---:|---:|
+| `ChA R0` | `d0 / d1` | `0819 / 0837` | `0839 / 0c17` | `0838 / 0c16` | `4038 / 4416` |
+| `ChB R0` | `d2 / d3` | `0831 / 080d` | `0c11 / 082d` | `0c10 / 082c` | `4410 / 402c` |
+| `ChA R1` | `d0 / d1` | `081d / 083b` | `083d / 0c1b` | `083c / 0c1a` | `403c / 441a` |
+| `ChB R1` | `d2 / d3` | `0833 / 080f` | `0c13 / 082f` | `0c12 / 082e` | `4412 / 402e` |
+
+- **Post-step nudge**: on every active dbyte of all four units, the single burst immediately following the `+0x20` fine step decrements `0x01<d>0aa` by **`-1` fine step** before Phase 2 `pass 0`.
+- **PMU0 `b7`/`b8` sequence (identical across all four units and both active dbytes)**:
+  - Even passes `0, 2, 4, 6, 8, 10`: `b7 = 0000`, `b8 = 0008`.
+  - Odd passes `1, 3, 5, 7, 9, 11`: `b7 = 0008`, `b8 = 0000`.
+  - Lock passes `12, 13, 14`: three consecutive `b7 = 0000`, `b8 = 0008` (`+14 × 0x0400` coarse steps from `pass 0` entry).
+
+### PMU1 (`0xcc000000`) — all four units
+
+| Unit | Active dbytes | After 97 bursts | After `+0x20` fine step | Phase 2 `pass 0` entry | Phase 2 lock | Passes |
+|---|---|---:|---:|---:|---:|---:|
+| `ChA R0` | `d0 / d1` | `0813 / 0823` | `0833 / 0c03` | `0832 / 0c02` | `4032 / 4402` | `15` (`0..14`) |
+| `ChB R0` | `d2 / d3` | `040b / 0833` | `042b / 0c13` | `042a / 0c12` | `442a / 4412` | `17` (`d3@14`, `d2@16`) |
+| `ChA R1` | `d0 / d1` | `0811 / 0819` | `0831 / 0839` | `0830 / 0838` | `4030 / 4038` | `15` (`0..14`) |
+| `ChB R1` | `d2 / d3` | `0407 / 0831` | `0427 / 0c11` | `0426 / 0c10` | `4426 / 4410` | `17` (`d3@14`, `d2@16`) |
+
+- On PMU1 `ChA R0`/`ChA R1`, the `b7`/`b8` sequence is identical to PMU0 (`0/8 ↔ 8/0` on `0..11`, 3× `0/8` on `12..14`).
+- On PMU1 `ChB R0`/`ChB R1`, `d2` starts one coarse step lower (`04xx` vs `08xx` on `d3`): `d3` locks at `pass 14` (`4412` / `4410`) and remains frozen with `0/8` on passes `15..16`, while `d2` continues alternating through `pass 13` (`8/0`) and locks with 3× `0/8` on `passes 14, 15, 16` (`442a` / `4426`).
 
 <a id="diagnostic"></a>
 

@@ -3,7 +3,7 @@
 
 [Training behavior](07-training-behavior.md) · [ACSM encoding](appendix-acsm-encoding.md) · [Index](README.md)
 
-# WrLvl and RDC at 6400 MT/s (AK1, AJ2, AL1, AM1, AN1–AN7)
+# WrLvl and RDC at 6400 MT/s (AK1, AJ2, AL1, AM1, AN1–AN8)
 
 K3, 16 GB LPDDR5, two ranks per channel, frequency ratio 4,
 `SequenceCtrl = 0x100f`, both PHY controllers. Slot numbers are decimal
@@ -415,6 +415,15 @@ Default 1D `RdDQS` (`Pattern = 4`) uses pattern **`0xa536`** with per-lane inver
   - Per-dbyte `a7 / b1 / b9 / ba = 0x0200 / 0x0182 / 0x0001 / 0x0001` on every active dbyte.
 - **Writes after the two MRW blocks**: **only `CSR[0x01f0b9] = 0x0001` and `CSR[0x01f0ba] = 0x0001`** are written between the pattern 5-MRW burst and the 97-burst Phase 1 launch (around loading the Phase 1 slot-0 burst). No other routing or tracker CSR is reapplied after the MRW blocks.
 - **Temporary SRAM write gate**: restoring the host SRAM/CSR access gate (`0x0d0000 = 0 → 1`) does **not** affect slot 0 tracking after restoration, and `0x02002a` stays `1` throughout `RxEn`.
+
+<a id="an8"></a>
+
+## AN8 — PMU-side ACSM SRAM access during RxEn
+
+- **PMU-side ACSM SRAM address and sequence**: load temporary MRWs, pattern MRWs, and Phases 1 and 2 using **direct 16-bit halfword writes to `ARC 0x90082000 + 2 * word_idx`** (CSR `0x041000 + word_idx`; slot `s` at `word_idx = 4 * s`) while keeping **`0x02002a = 1` and `0x020041 = 1`** unchanged — no toggling of `0x020041`, `0x02002a`, or `0x020037[6]` is needed.
+- **Direct readback and gate toggling**: direct readback from `0x90082000 + 2 * word_idx` is valid while `0x02002a = 1` and `0x020041 = 1`. Temporarily toggling `0x020041`/`0x02002a` and `0x020037[6]` before launch does not introduce persistent tracking error after restoration.
+- **Load-to-launch timing**: there is **no maximum time limit** between loading ACSM SRAM blocks and launching bursts; only the minimum **6 DFI clocks** between writing `CSR[0x020027]` and setting `CSR[0x020020] = 1` is required.
+- **`b7`/`b8` while `0x01f0b1 = 0x0182` and Phase 1 detector input**: the Phase 1 hardware `RxEn` phase detector samples the **incoming `RDQS_t` strobe directly**, **independently of the PG expected words (`0x070<l>24..2b`)**. Although `b7`/`b8` still accumulate the 8-beat comparison windows (`97 × 8 = 776` beats, plus `8` on the post-`+0x20` single burst), they are **not read or used** during Phase 1; only Phase 2 (`0x01f0b1 = 0x0081`, `0x01f0b3/b4 = 0x01ff`, `0x01f0b0 = 0x0030`) uses `b7`.
 
 <a id="diagnostic"></a>
 

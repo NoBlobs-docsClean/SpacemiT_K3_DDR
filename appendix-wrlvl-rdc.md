@@ -3,7 +3,7 @@
 
 [Training behavior](07-training-behavior.md) · [ACSM encoding](appendix-acsm-encoding.md) · [Index](README.md)
 
-# WrLvl and RDC at 6400 MT/s (AK1, AJ2, AL1, AM1, AN1–AN9)
+# WrLvl and RDC at 6400 MT/s (AK1, AJ2, AL1, AM1, AN1–AN10)
 
 K3, 16 GB LPDDR5, two ranks per channel, frequency ratio 4,
 `SequenceCtrl = 0x100f`, both PHY controllers. Slot numbers are decimal
@@ -433,12 +433,12 @@ Default 1D `RdDQS` (`Pattern = 4`) uses pattern **`0xa536`** with per-lane inver
 
 | CSR | Dbyte 0 | Dbyte 1 | Dbyte 2 | Dbyte 3 | Role |
 |---|---:|---:|---:|---:|---|
-| `0x01<d>0a3` | `0b33` | `0b3f` | `0b33` | `0b3f` | Per-dbyte RX/RDQS termination & receiver control (odd dbytes set bits `[3:2]`) |
-| `0x01<d>00f` | `1089` | `1089` | `1089` | `1089` | Receiver mode & enable |
-| `0x01<d>000` | `0005` | `0005` | `0005` | `0005` | Dbyte mode |
+| `0x01<d>0a3` | `0000` | `000c` | `0000` | `000c` | Live training value (`0b33/0b3f` is restored only at PMU exit, not during `RxEn`) |
+| `0x01<d>00f` | `1006` | `1006` | `1006` | `1006` | Live training value (`1089` is written by the host post-training table after PMU halt) |
+| `0x01<d>000` | `0006` | `0006` | `0006` | `0006` | Live training value (`0005` is post-training) |
 | `0x01<d>00a` | `0000` | `0000` | `0000` | `0000` | Cleared at unit entry; restored to `1` in unit teardown |
 | `0x01<d>005`, `0x01<d>00b` | `0000` | `0000` | `0000` | `0000` | WrLvl feedback disabled |
-| `0x01<d>057` | `0001` | `0001` | `0001` | `0001` | Receiver/calibration gate |
+| `0x01<d>057` | `0000` | `0000` | `0000` | `0000` | Live training value (`0001` is written by the host post-training table after PMU halt) |
 | `0x01<d>0a2` | `0002` | `0002` | `0002` | `0002` | `RxEn` receiver mode (pulsed `0020 → 0000` in teardown) |
 | `0x01<d>0a7` | `0200` | `0200` | `0200` | `0200` | `RxEn` hardware tracker enable (cleared to `0` in teardown) |
 | `0x01<d>0b0`, `0x01<d>0b1` | `0030`, `0182` | `0030`, `0182` | `0030`, `0182` | `0030`, `0182` | Phase 1 tracker mode |
@@ -462,6 +462,16 @@ Execute the complete lifecycle **for every unit (`ChA R0 → ChB R0 → ChA R1 �
 2. **Unit MRWs**: issue the temporary 3-MRW burst (`slots 0–11`, stop `11`, NOP `0b00/0800`) with **`MR10 = 0x59` unconditionally** (exact value, not ORed with the shadow), `MR18 = MR18_shadow | 0x10`, `MR46 = 0x00`, followed by the pattern 5-MRW burst (`slots 0–19`, stop `19`, NOP `7b00/0400`: `MR20 = 0x02`, `MR33/34/31/32 = 0x00`).
 3. **Phases 1–3 and commit**: run Phases 1, 2, and 3 and commit `0x01<d>0<0x20 + rank>` for the active channel's dbytes.
 4. **Unit teardown and MR restore (mandatory per unit)**: write `0x01f0a7 = 0`, `0x01f0a2 = 0x0020 → 0x0000`, `0x02f059 = 0`, `0x01f0b1 = 0`, `0x03f084 = 1`, `0x01f00a = 1`, `0x020041 | pstate = 0`, pulse **`0x02f0a0 = 1`, wait 32 DFI clocks, `0`**, and then **issue a closing 3-MRW burst (`slots 0–11`, stop `11`, NOP `0b00/0800`) restoring `MR10`, `MR18`, and `MR46` to their original shadow values (`0x58`, `0x0d`, `0x00` on K3)**. Omitting this restore leaves `MR10 = 0x59` (`RxEn` preamble/postamble) and `MR18[4] = 1` (`WCK Always On`) active during subsequent units and `1D RdDQS`.
+
+<a id="an10"></a>
+
+## AN10 — Closing MRW SRAM access and live vs post-training CSRs
+
+- **Closing 3-MRW SRAM access with `0x020041 = 0`**: uses the **exact same direct 16-bit halfword writes to `ARC 0x90082000 + 2 * word_idx`** (CSR `0x041000 + word_idx`) with `0x020041 = 0` and `0x02002a = 1`, with **no** `0x020037[6]` toggle.
+- **Live vs post-training `a3`/`0f`/`00`/`57` values (correction to AN9)**:
+  - The `0b33/0b3f`, `1089`, `0005`, and `0001` values previously listed in AN9 were post-training values, not live Phase 1 entry readbacks.
+  - Throughout `RxEn` and `RdDQS`, the live values remain **`a3 = 0000 / 000c / 0000 / 000c`**, **`0f = 1006`**, **`00 = 0006`**, and **`57 = 0000`**.
+  - The PMU does **not** temporarily restore `a3` or `0f` for `RxEn`: `a3` (`0b33/0b3f`) is restored only at PMU exit, and `0f` (`1089`), `00` (`0005`), and `57` (`0001`) are updated after PMU halt by the host post-training table.
 
 <a id="diagnostic"></a>
 

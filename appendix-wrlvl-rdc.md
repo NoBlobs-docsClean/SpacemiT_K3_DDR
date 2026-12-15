@@ -3,7 +3,7 @@
 
 [Training behavior](07-training-behavior.md) · [ACSM encoding](appendix-acsm-encoding.md) · [Index](README.md)
 
-# WrLvl and RDC at 6400 MT/s (AK1, AJ2, AL1, and AM1)
+# WrLvl and RDC at 6400 MT/s (AK1, AJ2, AL1, AM1, and AN1)
 
 K3, 16 GB LPDDR5, two ranks per channel, frequency ratio 4,
 `SequenceCtrl = 0x100f`, both PHY controllers. Slot numbers are decimal
@@ -201,7 +201,7 @@ Observed `6400 MT/s` readbacks on the reference board after WrLvl Part B `-0x20`
   packed(L) = ((L >> 7) << 8) | (L & 0x7f)
   ```
   Linear candidates `L = start_linear + i` (`i = 0..127`) therefore skip `0x0080..0x00ff` and `0x0180..0x01ff` (`0x007f → 0x0100`, `0x017f → 0x0200`). For `start_linear = 0x009f`, the initial packed value is `0x011f`, `center_linear = 0x00df` packs to `0x015f`, and the 128-step sweep covers `0x011f..0x017f` then `0x0200..0x021e` (observed trained `10..13` readbacks after 1D RDC on PMU0 are `0x013d..0x014e`).
-- **Paired writes**: on every 1D RDC sweep step, **both `CSR[0x01<d>f10]` and `CSR[0x01<d>f12]`** (Rank 0) or **both `CSR[0x01<d>f11]` and `CSR[0x01<d>f13]`** (Rank 1) advance together with the same packed value.
+- **Per-edge vs paired writes**: on K3 (`MsgMisc[6] = 0`, `RX2D_TrainOpt[0] = 0`), the two edges are swept **separately** — Pass 1 sweeps `CSR[0x01<d>f10]` (Rank 0) or `CSR[0x01<d>f11]` (Rank 1) with outer `4e`, and Pass 2 sweeps `CSR[0x01<d>f12]` (Rank 0) or `CSR[0x01<d>f13]` (Rank 1) with outer `4f`, with the non-swept edge excluded from comparison via `CSR[0x01<d>fb5]` (see [AN1](#an1)). Paired writes (`10/12` or `11/13` moving together) apply only when `MsgMisc[6] != 0` or `RX2D_TrainOpt[0] != 0`.
 
 ### Default 1D RDC Pattern Generator and DRAM Mode Registers (`Pattern = 4`)
 
@@ -244,6 +244,44 @@ Default 1D `RdDQS` (`Pattern = 4`) uses pattern **`0xa536`** with per-lane inver
 - **`070061..64` programmed values vs direct readback**:
   - Write `0xffff` directly to `0x070061..0x070064` (unbanked global PG registers; no bank selection or commit strobe is required, and broadcast `0x07f061..64` addresses the same registers).
   - On K3 silicon, **`0x070062` and `0x070064` are 7-bit fields (`bits [6:0]`)**; bits `[15:7]` are unimplemented and always read back as `0`. Direct readback after programming `0xffff` to all four registers is therefore **`ffff / 007f / ffff / 007f`** (and `77aa / 007e / 77aa / 007e` after 2D training).
+
+<a id="an1"></a>
+
+## AN1 — 1D RDC edge alignment
+
+### Active edge masks and `4e`/`4f` sweeps
+
+- **Per-edge comparator exclusion mask (`CSR[0x01<d>fb5]`)**: bits `[13:10]` mask out individual beats of the 4-UI group (`1` = exclude beat from comparison, `0` = compare beat) while bit `0` enables the comparator:
+  - **Pass 1 (rising edge, `RxClkT`: `10` [R0] / `11` [R1], outer `4e`)**: write **`CSR[0x01<d>fb5] = 0x2801`** (`(0xa << 10) | 1`, masking odd/falling-edge beats; or `0x1401` if bit 7 of `start_packed[d]` is `1`). Hold `4f` and `12`/`13` at their seeds — they are excluded from comparison.
+  - **Pass 2 (falling edge, `RxClkC`: `12` [R0] / `13` [R1], outer `4f`)**: write **`CSR[0x01<d>fb5] = 0x1401`** (`(0x5 << 10) | 1`, masking even/rising-edge beats; or `0x2801` if bit 7 of `start_packed[d]` is `1`). Hold `4e` and `10`/`11` at their Pass-1 trained values — they are excluded from comparison.
+  - Post-training dumps show `0x01<d>0b5 = 0x0001` only because 1D `RdDQS` teardown restores both edges enabled. Leaving `0x01<d>fb5 = 0x0001` during a single-edge sweep compares both edges simultaneously and prevents passing while the other edge sits at its seed.
+- **Outer VrefDAC settle and reference values**: wait **300 ns** after each `4e`/`4f` write. Observed passing `6400 MT/s` PMU0 readbacks after 1D `RdDQS` are **`4e = 0x0032..0x004c`** (`50..76`) and **`4f = 0x002e..0x0048`** (`46..72`).
+- **Companion setup CSRs before the inner sweep**: `CSR[0x020079] = 0x0040`, `CSR[0x01f056] = 0x0001`, `CSR[0x01f0a7] = 0x0000`, `CSR[0x01f0b3] = 0x0001`, `CSR[0x01f0b4] = 0x0001`, `CSR[0x01f0b0] = 0x0034` (ratio 4), `CSR[0x01f0b1] = 0x0001`, `CSR[0x01f001 | pstate] = 0x0000`, plus a **`CSR[0x02f0a0]`** pulse (`1`, wait 32 DFI clocks, `0`) after writing the initial `10..13` values and before setting `0x01<d>fb5`.
+
+### PG pattern words, latching, and `MR33`/`MR34` bit ordering
+
+- **Expected comparator words**: per-lane **`CSR[0x07<l>024..0x07<l>02b]`** (`8` halfwords per lane `l = 0..8`; broadcast `0x07f024..2b`), with `CSR[0x07f060] = 0x0085` written after the pattern words. Updates to `0x07<l>024..2b` take effect **live on the next ACSM launch** with no extra commit pulse.
+- **Bit and edge ordering**: `pattern = (MR34 << 8) | MR33` (`0xa536` for `MR33 = 0x36`, `MR34 = 0xa5`; inverted to `0x5ac9` on lanes with `MR31`/`MR32` bit `= 1`). **Bit 0 of `MR33` (`pattern[0]`) is UI0 (the first captured UI)**, ascending through `MR33[7]` = UI7, `MR34[0]` = UI8, to `MR34[7]` = UI15.
+  - Even bits (`UI0, 2, 4, 6, 8, 10, 12, 14`) belong to the **rising edge (`RxClkT`, `10`/`11`)** selected by `0x01<d>fb5 = 0x2801`.
+  - Odd bits (`UI1, 3, 5, 7, 9, 11, 13, 15`) belong to the **falling edge (`RxClkC`, `12`/`13`)** selected by `0x01<d>fb5 = 0x1401`.
+
+### `bc`, `bd`, `b7`, `b8` semantics and lane validity
+
+- **`CSR[0x01<d><l>b7]`**: per-lane mismatch (error) counter (`0..N`).
+- **`CSR[0x01<d><l>b8]`**: per-lane match counter (`b7 + b8 = N`, where `N = 1024` with both edges enabled or `512` with one edge masked by `0x01<d>fb5`).
+- **`CSR[0x01<d>0bc]`**: 9-bit per-dbyte summary mask where bit `l = 1` iff lane `l` had **at least one matching beat (`b8 > 0`)**, and `0` iff all beats mismatched (`b8 == 0`). It does not indicate zero errors or valid reception.
+- **`CSR[0x01<d>0bd]`**: 9-bit per-dbyte summary mask where bit `l = 1` iff lane `l` had at least one mismatch (`b7 > 0`).
+- **Pass criterion and constant patterns**: evaluate each lane directly from **`CSR[0x01<d><l>b7] == 0`** (not `bc`), and clear counters via **`CSR[0x01f0bb] = 0`** between taps. A single constant pattern (such as `0x0000`) passes falsely on a stuck-low/unreceived line (`b7 = 0, b8 = N, bc = 0x01ff`); validating with constant patterns requires testing **both** `0x0000` and `0xffff` (driving matching `MR33/34 = 0x00/0x00` and `0xff/0xff`) and confirming `b7` flips between `0` and `N`, or using a balanced toggling pattern (`0xa536`) where a stuck line stays near `b7 = N/2`.
+
+### MRW-to-RDC rank selection, timing, and per-rank `MR33`/`MR34` verification
+
+- **Channel and rank masks**: enable both channels (`0x020072 = 0x0003`, `0x020073 = 0x0003`, `0x02007e = 0`, `0x02007a = 0`, + `0x02f0a0` pulse of 32 DFI clocks). Target Rank 0 with **`cs_mask = 0x05`** (ChA R0 + ChB R0) and Rank 1 with **`cs_mask = 0x0a`** (ChA R1 + ChB R1). Do **not** use `cs_mask = 0x03`, which selects both ranks on Channel A simultaneously and leaves Channel B unaddressed.
+- **MRW-to-RDC state transitions and timing**:
+  1. Reset banked ACSM start/stop to `0` (`0x020022 = 0`, `0x020023 = 0`).
+  2. Load the 5 MRWs (`MR20 = 0x02`, `MR33`, `MR34`, `MR31`, `MR32`) starting at **slot `0`** with `tMRW` spacing **`0x22` (34 DFI clocks)** between commands.
+  3. Launch one-shot (`0x020027 = 0`, wait **6 DFI clocks**, set banked stop `0x020023 = stop_slot`, set `0x020020 = 1`, poll `0x020021 != 0`, clear `0x020020 = 0`).
+  4. Program the PG CSRs (`0x07xxxx`), load the 18-slot `RDC` burst in **slots `200..217`** (disjoint from the MRW slots), set `0x01f0b3/b4 = 1`, `0x01f0b0 = 0x0034`, `0x01f0b1 = 1`, pulse `0x02f0a0` (`1`, 32 DFI clocks, `0`), write `0x01<d>fb5` (`0x2801`/`0x1401`), set banked `0x020022 = 200` and `0x020023 = 217`, clear `0x01f0bb = 0`, and launch (`0x020027 = 0x000f`, wait 6 DFI clocks, `0x020020 = 1`, poll `0x020021 != 0`, clear `0x020020 = 0`).
+- **Verifying active `MR33`/`MR34` per rank**: `MR33` and `MR34` are write-only in LPDDR5 and are verified via `RDC` itself. Issue `MRW` to a **single rank** (`cs_mask = 0x05` for R0 or `0x0a` for R1, or single-channel `0x01`/`0x02`/`0x04`/`0x08`) with `MR31 = MR32 = 0x00`, clear `0x01f0bb = 0`, and run `RDC` on that rank with `0x07<l>024..2b` held fixed: inverting `MR33`/`MR34` (`0x36/0xa5` ↔ `0xc9/0x5a`, or `0x00/0x00` ↔ `0xff/0xff`) must swap `b7` and `b8` (`b7_new ≈ b8_old`) on the target rank while leaving the non-target rank unchanged.
 
 <a id="diagnostic"></a>
 

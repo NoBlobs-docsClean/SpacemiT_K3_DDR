@@ -3,7 +3,7 @@
 
 [Training behavior](07-training-behavior.md) · [ACSM encoding](appendix-acsm-encoding.md) · [Index](README.md)
 
-# WrLvl and RDC at 6400 MT/s (AK1, AJ2, AL1, AM1, and AN1)
+# WrLvl and RDC at 6400 MT/s (AK1, AJ2, AL1, AM1, AN1, and AN2)
 
 K3, 16 GB LPDDR5, two ranks per channel, frequency ratio 4,
 `SequenceCtrl = 0x100f`, both PHY controllers. Slot numbers are decimal
@@ -269,9 +269,8 @@ Default 1D `RdDQS` (`Pattern = 4`) uses pattern **`0xa536`** with per-lane inver
 
 - **`CSR[0x01<d><l>b7]`**: per-lane mismatch (error) counter (`0..N`).
 - **`CSR[0x01<d><l>b8]`**: per-lane match counter (`b7 + b8 = N`, where `N = 1024` with both edges enabled or `512` with one edge masked by `0x01<d>fb5`).
-- **`CSR[0x01<d>0bc]`**: 9-bit per-dbyte summary mask where bit `l = 1` iff lane `l` had **at least one matching beat (`b8 > 0`)**, and `0` iff all beats mismatched (`b8 == 0`). It does not indicate zero errors or valid reception.
-- **`CSR[0x01<d>0bd]`**: 9-bit per-dbyte summary mask where bit `l = 1` iff lane `l` had at least one mismatch (`b7 > 0`).
-- **Pass criterion and constant patterns**: evaluate each lane directly from **`CSR[0x01<d><l>b7] == 0`** (not `bc`), and clear counters via **`CSR[0x01f0bb] = 0`** between taps. A single constant pattern (such as `0x0000`) passes falsely on a stuck-low/unreceived line (`b7 = 0, b8 = N, bc = 0x01ff`); validating with constant patterns requires testing **both** `0x0000` and `0xffff` (driving matching `MR33/34 = 0x00/0x00` and `0xff/0xff`) and confirming `b7` flips between `0` and `N`, or using a balanced toggling pattern (`0xa536`) where a stuck line stays near `b7 = N/2`.
+- **`CSR[0x01<d>0bc]` / `CSR[0x01<d>0bd]`**: summary registers are **not** used to judge 1D `RdDQS` pass/fail (their exact internal threshold/sampling rule is not specified by training; `bc` is not a simple `b8 > 0` check).
+- **Pass criterion and counter clear**: evaluate each lane directly from **`CSR[0x01<d><l>b7] == 0`** (not `bc`), and clear counters between taps with the **two-write pulse `CSR[0x01f0bb] = 0x03ff` → `CSR[0x01f0bb] = 0x0000`** (writing `0x0000` alone does not clear `b7`/`b8`). See [AN2](#an2) for the constant-pattern truth table.
 
 ### MRW-to-RDC rank selection, timing, and per-rank `MR33`/`MR34` verification
 
@@ -282,6 +281,53 @@ Default 1D `RdDQS` (`Pattern = 4`) uses pattern **`0xa536`** with per-lane inver
   3. Launch one-shot (`0x020027 = 0`, wait **6 DFI clocks**, set banked stop `0x020023 = stop_slot`, set `0x020020 = 1`, poll `0x020021 != 0`, clear `0x020020 = 0`).
   4. Program the PG CSRs (`0x07xxxx`), load the 18-slot `RDC` burst in **slots `200..217`** (disjoint from the MRW slots), set `0x01f0b3/b4 = 1`, `0x01f0b0 = 0x0034`, `0x01f0b1 = 1`, pulse `0x02f0a0` (`1`, 32 DFI clocks, `0`), write `0x01<d>fb5` (`0x2801`/`0x1401`), set banked `0x020022 = 200` and `0x020023 = 217`, clear `0x01f0bb = 0`, and launch (`0x020027 = 0x000f`, wait 6 DFI clocks, `0x020020 = 1`, poll `0x020021 != 0`, clear `0x020020 = 0`).
 - **Verifying active `MR33`/`MR34` per rank**: `MR33` and `MR34` are write-only in LPDDR5 and are verified via `RDC` itself. Issue `MRW` to a **single rank** (`cs_mask = 0x05` for R0 or `0x0a` for R1, or single-channel `0x01`/`0x02`/`0x04`/`0x08`) with `MR31 = MR32 = 0x00`, clear `0x01f0bb = 0`, and run `RDC` on that rank with `0x07<l>024..2b` held fixed: inverting `MR33`/`MR34` (`0x36/0xa5` ↔ `0xc9/0x5a`, or `0x00/0x00` ↔ `0xff/0xff`) must swap `b7` and `b8` (`b7_new ≈ b8_old`) on the target rank while leaving the non-target rank unchanged.
+
+<a id="an2"></a>
+
+## AN2 — Clarifications after AN1
+
+1. **Logical `cs_mask` → 2-bit ACSM CS field and `MR33 = 0x36` descriptors**:
+   - The 2-bit ACSM CS field (`S0[15:14]` and `S4[15:14]`) is **`cs_mask & 3`**, and `S3`/`S7` bit 4 (`0x0010`) is `(cs_mask & 3) >> 1`. Channel gating is **not** encoded in the ACSM descriptor; it is controlled exclusively by `0x020072`, `0x020073`, `0x02007e`, `0x02007a` (+ `0x02f0a0` 32-DFI-clock pulse).
+   - Thus logical `0x05` encodes as `cs = 1` (Rank 0 on enabled channels), logical `0x0a` encodes as `cs = 2` (Rank 1 on enabled channels, `S3/S7 |= 0x0010`), and both logical `0x0f` and `0x03` encode identically as **`cs = 3`** (both ranks simultaneously on enabled channels, `S3/S7 |= 0x0010`).
+   - Both channels enabled: `0x020072 = 0x0003`, `0x020073 = 0x0003`, `0x02007e = 0x0000`, `0x02007a = 0x0000` (+ `0x02f0a0` pulse).
+   - `MR33 = 0x36` (`MA = 0x21`, `OP = 0x36`) descriptor words (`S0..S3` / `S4..S7`):
+     - Rank 0 (`cs = 1`): `50d8 0000 0000 0000` / `5b08 0000 0000 0000`
+     - Rank 1 (`cs = 2`): `90d8 0000 0000 0010` / `9b08 0000 0000 0010`
+     - Both ranks (`cs = 3`): `d0d8 0000 0000 0010` / `db08 0000 0000 0010`
+2. **`bc`/`bd` summary behavior**:
+   - `CSR[0x01<d>0bc]` is never read during training, and `CSR[0x01<d>0bd]` is not used during 1D `RdDQS`. Their internal threshold/sampling rule (which does **not** follow `b8 > 0`) is not specified by training; evaluate lanes strictly from **`CSR[0x01<d><l>b7] == 0`**.
+3. **No `0x2801`/`0x1401` mask swap at `6400 MT/s`**:
+   - The swap test checks bit 7 (`0x0080`) of `start_packed[d]`. Because bit 7 is always `0` in `packed(L) = ((L >> 7) << 8) | (L & 0x7f)` at `6400 MT/s`, the masks **never swap** on this configuration: Pass 1 always uses `0x2801` and Pass 2 always uses `0x1401`.
+4. **Constant-pattern truth table (`MR31 = MR32 = 0x00`, `N` compared beats)**:
+   - Hold PG fixed (`0x0000`) and flip DRAM `MR33/34` (`0x00/0x00` ↔ `0xff/0xff`) to verify reception; changing both together preserves `0 / N` on a working line:
+
+   | `MR33/34` | PG (`07<l>024..2b`) | Working line (`b7 / b8`) | Stuck-low / unreceived (`b7 / b8`) | Stuck-high (`b7 / b8`) |
+   |---|---|---|---|---|
+   | `00 / 00` | `0000` | `0 / N` | `0 / N` | `N / 0` |
+   | `00 / 00` | `ffff` | `N / 0` | `N / 0` | `0 / N` |
+   | `ff / ff` | `0000` | `N / 0` | `0 / N` | `N / 0` |
+   | `ff / ff` | `ffff` | `0 / N` | `N / 0` | `0 / N` |
+
+5. **Complete 5-MRW setup at ratio 4 (`slots 0–19`, stop slot = `19`, `0x020022 = 0`, `0x020023 = 19`, `0x020027 = 0`)**:
+   - Each MRW pair (`8` DFI clocks) is followed by a 2-slot repeat-NOP with `r = 2` (`0000 0000 0000 2b00` / `0000 0000 0000 0000`) covering the remaining `26` DFI clocks (`34` DFI clocks total):
+
+   | Slots | Role | Rank 0 (`cs = 1`, `S0..S3` / `S4..S7`) | Rank 1 (`cs = 2`, `S0..S3` / `S4..S7`) |
+   |---|---|---|---|
+   | `0–1` | `MR20 = 0x02` | `4a58 0000 0000 0000` / `4108 0000 0000 0000` | `8a58 0000 0000 0010` / `8108 0000 0000 0010` |
+   | `2–3` | `tMRW` NOP (`r = 2`) | `0000 0000 0000 2b00` / `0000 0000 0000 0000` | same |
+   | `4–5` | `MR33 = 0x36` | `50d8 0000 0000 0000` / `5b08 0000 0000 0000` | `90d8 0000 0000 0010` / `9b08 0000 0000 0010` |
+   | `6–7` | `tMRW` NOP (`r = 2`) | `0000 0000 0000 2b00` / `0000 0000 0000 0000` | same |
+   | `8–9` | `MR34 = 0xa5` | `5158 0000 0000 0000` / `52c8 0000 0000 0000` | `9158 0000 0000 0010` / `92c8 0000 0000 0010` |
+   | `10–11` | `tMRW` NOP (`r = 2`) | `0000 0000 0000 2b00` / `0000 0000 0000 0000` | same |
+   | `12–13` | `MR31 = 0xaa` | `4fd8 0000 0000 0000` / `5548 0000 0000 0000` | `8fd8 0000 0000 0010` / `9548 0000 0000 0010` |
+   | `14–15` | `tMRW` NOP (`r = 2`) | `0000 0000 0000 2b00` / `0000 0000 0000 0000` | same |
+   | `16–17` | `MR32 = 0xaa` | `5058 0000 0000 0000` / `5548 0000 0000 0000` | `9058 0000 0000 0010` / `9548 0000 0000 0010` |
+   | `18–19` | `tMRW` NOP (`r = 2`) | `0000 0000 0000 2b00` / `0000 0000 0000 0000` | same |
+
+   - **`MR46` is omitted unconditionally during 1D `RdDQS`** (it is only written during DBI / lane-8 write training).
+6. **Exact CSR sequence between outer `4e`/`4f` steps and inner RDC taps**:
+   - **Per outer Vref step** (`4e` in Pass 1 / `4f` in Pass 2): write `4e` or `4f` → wait **300 ns** → write `CSR[0x01f001 | pstate] = 0x0000` → write initial `start_packed[d]` to `CSR[0x01<d>f<10|11|12|13> | pstate]` → issue **one** `CSR[0x02f0a0]` pulse (`1`, wait 32 DFI clocks, `0`) → write `CSR[0x01<d>fb5]` (`0x2801` / `0x1401`) → set banked `0x020022 = 200`, `0x020023 = 217`.
+   - **Per inner delay tap**: launch RDC (`0x020027 = 0x000f`, wait 6 DFI clocks, `0x020020 = 1`, poll `0x020021 != 0`, `0x020020 = 0`) → write next packed delay to `CSR[0x01<d>f<10|11|12|13> | pstate]` → read per-lane `CSR[0x01<d><l>b7]` → clear counters with the **two-write pulse `CSR[0x01f0bb] = 0x03ff` → `0x0000`**. **No `0x02f0a0` pulse** and **no `0x020079` pulse** are needed between inner taps.
 
 <a id="diagnostic"></a>
 

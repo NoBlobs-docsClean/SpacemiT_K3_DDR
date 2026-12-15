@@ -3,7 +3,7 @@
 
 [Training behavior](07-training-behavior.md) · [ACSM encoding](appendix-acsm-encoding.md) · [Index](README.md)
 
-# WrLvl and RDC at 6400 MT/s (AK1, AJ2, AL1, AM1, AN1, AN2, AN3, AN4, and AN5)
+# WrLvl and RDC at 6400 MT/s (AK1, AJ2, AL1, AM1, AN1–AN6)
 
 K3, 16 GB LPDDR5, two ranks per channel, frequency ratio 4,
 `SequenceCtrl = 0x100f`, both PHY controllers. Slot numbers are decimal
@@ -395,6 +395,15 @@ Default 1D `RdDQS` (`Pattern = 4`) uses pattern **`0xa536`** with per-lane inver
    - Restarting the ACSM (`0x020020 = 1 → 0`) does **not** reset `0x01<d>0aa`; the hardware tracker updates `0x01<d>0aa` incrementally in place until explicitly overwritten by software.
 5. **Per-dbyte Phase 1 increment/decrement signal**:
    - During Phase 1 (`0x01f0a7 = 0x0200`, `0x01f0b1 = 0x0182`, `0x01f0b9/ba = 1`), each dbyte's hardware `RxEn` phase detector samples the **incoming `RDQS_t` level** at the current `0x01<d>0aa` gate delay on each `RDC` burst: one polarity (low/preamble) increments `aa` by `+1` fine step, and the opposite polarity (high) decrements `aa` by `-1` fine step (borrowing across coarse boundaries `0800 → 043f` and `0400 → 003f`).
+
+<a id="an6"></a>
+
+## AN6 — RxEn mode 0 MRW rank selection
+
+- **Per-unit loop, separate `CS = 1` and `CS = 2`**: both the temporary 3-MRW burst (`MR10 |= 0x59`, `MR18 |= 0x10`, `MR46 = 0x00`) and the pattern 5-MRW burst (`MR20 = 0x02`, `MR33/34/31/32 = 0x00`) execute **inside the per-channel, per-rank loop** (`ChA R0 → ChB R0 → ChA R1 → ChB R1`), with single-channel gating (`0x020072/73/7e/7a = 0003/0000/0000/00f0` for ChA; `0000/0003/0000/000f` for ChB, + `0x02f0a0` pulse) and **separate `CS = 1` (Rank 0) and `CS = 2` (Rank 1)** — not `CS = 3` once before the rank loop.
+- **`S3`/`S7` companion bits on the `RxEn` MRW slots**:
+  - **Rank 0 (`cs = 1`)**: **`S3 = 0x0000`, `S7 = 0x0000`** (no companion bits set).
+  - **Rank 1 (`cs = 2`)**: **`S3 = 0x0010`, `S7 = 0x0010`** (only bit 4 = `0x0010`; no other companion bits are set on either burst).
 
 <a id="diagnostic"></a>
 

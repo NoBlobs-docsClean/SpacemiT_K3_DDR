@@ -3,7 +3,7 @@
 
 [Training behavior](07-training-behavior.md) · [ACSM encoding](appendix-acsm-encoding.md) · [Index](README.md)
 
-# WrLvl and RDC at 6400 MT/s (AK1, AJ2, AL1, AM1, AN1–AN21)
+# WrLvl and RDC at 6400 MT/s (AK1, AJ2, AL1, AM1, AN1–AN22)
 
 K3, 16 GB LPDDR5, two ranks per channel, frequency ratio 4,
 `SequenceCtrl = 0x100f`, both PHY controllers. Slot numbers are decimal
@@ -600,7 +600,7 @@ Measured `0x01<d>0aa` (`RxEn` delay) and `0x01<d>0b7`/`0x01<d>0b8` (`b7`/`b8` co
   1. Execute the **first 12-slot launch** (`4b00/0000` + 4-slot `MR16 |= 0x04` broadcast `cs = 3`, both channels enabled + 6-slot flush tail) in **low-speed clock mode** (`CSR[0x020042] = 0x0108`, `CSR[0x020044] = 0x0006`).
   2. Wait **`max(15 ns, 8 DFI clocks)`**.
   3. Update the three per-Pstate read-mode / clock-mode CSRs from `MR1` and `MR20`:
-     - **`CSR[0x020015 | pstate] = (MR20 & 0x0c) | ((MR1 >> 3) & 1)`** (`0x0001` at `6400 MT/s` with `MR1 = 0x58`, `MR20 = 0x02`).
+     - **`CSR[0x020015 | pstate] = (MR20 & 0x0c) | ((MR1 >> 3) & 1)`** (`0x0000` at `6400 MT/s` with `MR1 = 0xb0`, `MR20 = 0x02`; see AN22).
      - **`CSR[0x01f00b | pstate] = ((MR20 & 0x03) == 0) ? 2 : 0`** (`0x0000` on K3).
      - **`CSR[0x01f005 | pstate] = ((MR20 & 0x03) == 0) ? 1 : 0`** (`0x0000` on K3).
   4. Wait **`max(200 ns, 8 DFI clocks)`**.
@@ -787,14 +787,14 @@ A shorter interval alone does not establish a passing eye.
 ## AN21 — Pre-Launch State and Working-RDC Transitions for First Pattern 4 Comparison
 
 Immediately before the first `1D RdDQS` Pattern 4 (`slots 200–217`) launch at
-`6400 MT/s` (`P0`, `MR1 = 0x58`, `MR20 = 0x02` differential `RDQS`), the
+`6400 MT/s` (`P0`, `MR1 = 0xb0`, `MR20 = 0x02` differential `RDQS`), the
 expected PHY register state is:
 
 ### Read-mode and strobe-select CSRs (`0x020015`, `0x01<d>00b`, `0x01<d>005`)
 
-- `0x020015` (P0) = **`0x0001`**: computed during the cold FSP-OP switch as
+- `0x020015` (P0) = **`0x0000`**: computed during the cold FSP-OP switch as
   `(MR20 & 0x0c) | ((MR1 >> 3) & 1)`, and untouched by `WrLvl`, `RxEn`, or
-  `1D RdDQS`.
+  `1D RdDQS` (see AN22).
 - `0x01<d>00b` (`d = 0..3`, P0) = **`0x0000`**: computed as
   `((MR20 & 0x03) == 0) ? 2 : 0`. Temporarily set to `2` during `WrLvl`
   WCK2CK feedback and cleared back to `0` at `WrLvl` exit; untouched by `RxEn`
@@ -864,3 +864,21 @@ A working RDC data path is distinguished by three transitions:
    `0xa536`/`0x5ac9` stays near `512`, the DRAM is driving RDC data but the
    byte order (`MR33` low / `MR34` high), lane inversion (`MR31/MR32`), or DQ
    swizzle (`0x01<d>080..087`) does not match the pattern generator.
+
+## AN22 — `MR1` versus `MR10` in the Cold FSP Switch (`CSR[0x020015]`)
+
+- **Operands**: `CSR[0x020015 | pstate]` is computed once during the cold FSP-OP
+  switch as `(MR20 & 0x0c) | ((MR1 >> 3) & 1)`:
+  - Bit `[0]` comes from **`MR1[3]`** (message-block byte offset **`0x5a`**,
+    `MR1_A0`), **not** `MR10` (byte offset `0x66`).
+  - Bits `[3:2]` come from **`MR20[3:2]`** (message-block byte offset
+    **`0x8e`**, `MR20_A0`).
+- **Actual K3 `6400 MT/s` values and readbacks**: on K3 `6400 MT/s`, the
+  message-block inputs are `MR1 = 0xb0` (`0x5a`, bit 3 = `0`), `MR10 = 0x58`
+  (`0x66`, unused here), and `MR20 = 0x02` (`0x8e`, bits `[3:2] = 0`). Because
+  nothing modifies `0x020015` after the cold FSP switch, the calculated value,
+  the post-switch readback, the pre-first-RDC readback, and the post-training
+  readback are all **`0x0000`**.
+- **Erratum**: the earlier `0x0001` example in AN17/AN21 was a documentation
+  error from substituting `MR10 = 0x58` for `MR1 = 0xb0`. A value of `0x0001`
+  applies only to a memory profile with `MR1[3] = 1` (and `MR20[3:2] = 0`).

@@ -3,7 +3,7 @@
 
 [Training behavior](07-training-behavior.md) · [ACSM encoding](appendix-acsm-encoding.md) · [Index](README.md)
 
-# WrLvl and RDC at 6400 MT/s (AK1, AJ2, AL1, AM1, AN1–AN25)
+# WrLvl and RDC at 6400 MT/s (AK1, AJ2, AL1, AM1, AN1–AN26)
 
 K3, 16 GB LPDDR5, two ranks per channel, frequency ratio 4,
 `SequenceCtrl = 0x100f`, both PHY controllers. Slot numbers are decimal
@@ -1044,3 +1044,59 @@ again after writing `0xff`:
   `0x01` / `0x06` / `0xff`) and `MR8` (Density/Type, non-`0xff` and distinct
   from `MR5`) return consistent, distinct JEDEC bytes across all four dbytes at
   `pos = (ptr - 4) & 63`.
+
+## AN26 — 18-Slot `MRR` Window, Lower-Byte x16 `MRR`, Write-Only `MR33`/`MR34`, and `0x01f00a` During `RDC`
+
+### Slots `9–11`, bank selection, and `ptr = 28` window
+
+- **Slots `9–11`** (`cs = 1` for R0, `cs = 2` for R1, `rf = (cs & 2) ? 0x0010 : 0x0000`):
+  - **Slot 9 (`CAS(WS_RD)`)**: `S0 = ((cs & 3) << 14) | 0x002c`, `S1 = 0x0d00`,
+    `S2 = 0x0000` (for `RDC`; `0x00d0` for `MRR` — `S1 = 0x0d00` carries the
+    low 12 bits and `S2 = 0x0000` is exact for `RDC`), `S3 = rf`.
+  - **Slot 10 (`MRR(ma)` vs `RDC`)**:
+    - `MRR(ma)`: `S0 = ((cs & 3) << 14) | 0x0018 | ((ma & 0x7f) << 7)`,
+      `S1 = 0x0003`, `S2 = 0x0000`, `S3 = 0x7f00 | rf`.
+    - `RDC`: `S0 = ((cs & 3) << 14) | 0x0050`, `S1 = 0x0803`, `S2 = 0x0000`,
+      `S3 = 0x7f00 | rf`.
+  - **Slot 11**: `{ 0x0000, 0x0000, 0x0000, 0x0000 }`.
+- **Bank and positions at `ptr = 28`**:
+  - In `MR20[1:0] == 2` differential `RDQS` mode, the **primary bank
+    (`0x70/0x73`)** carries the valid capture for **both Rank 0 and Rank 1**
+    (secondary `0x74` remains invariant).
+  - With the 18-slot `S3 = 0x7f00` burst (`ptr: 63 → 28`), the **current**
+    command writes positions `30–36` (nominal `pos = 32`), `46–47`, and `0–4`,
+    while `14–20` retains stale data from the previous burst.
+  - **No separate FIFO drain is required** between commands: `0x02f0a0` resets
+    only the write pointer (`70/71 → 0xfc00`), not the FIFO storage cells;
+    reading `pos = 32` always selects the current burst.
+
+### Lower-byte-only `MRR` (`D0`/`D2` vs `D1`/`D3`)
+
+- **Yes**: per JEDEC LPDDR5 (JESD209-5) in x16 mode, `MRR` drives `OP[7:0]`
+  **only on the lower byte of each channel (`D0` = ChA `DQ[7:0]`, `D2` = ChB
+  `DQ[7:0]`)**, while the upper byte (`D1`, `D3`) is driven to `0x00`.
+- `MR5 = 0xff` (Micron Manufacturer ID) and `MR8 = 0x19` (16Gb x16 S16) on
+  `D0`/`D2` of both ranks (with `0x00` on `D1`/`D3`) are valid `MRR`
+  readbacks for this part.
+
+### `MR33`/`MR34` are write-only; verifying `MRW` acceptance via `MRR`
+
+- **AN1 applies**: `MR31`, `MR32`, `MR33`, `MR34`, and `MR40` are
+  **write-only** per JEDEC LPDDR5; reading `MR33`/`MR34` via `MRR` always
+  returns `0x00` (revising AN23's suggestion to `MRR` `MR33`/`MR34` directly).
+- To verify high-speed `MRW` acceptance via `MRR`, read a **read/write**
+  register on the same path — e.g., `MR16` (`ma = 0x10`, `S0 = 0x4818`/`0x8818`)
+  and `MR20` (`ma = 0x14`, `S0 = 0x4a18`/`0x8a18`), or toggle a RW register
+  such as `MR12`/`MR14` via `MRW` and read it back via `MRR` at `pos = 32` on
+  `D0`/`D2`.
+
+### `0x01f00a` during `RDC`, `CAS S2 = 0000`, and post-reset data-enable
+
+- **`0x01f00a` must remain `1` during `RDC`**: clearing `0x01f00a = 0` is used
+  only for `MRR`, `WrLvl`, and `RxEn`, not for `1D RdDQS` (`RDC`).
+- **`CAS S2 = 0x0000`** is exact for `RDC` (with or without FIFO capture
+  enabled).
+- **No separate data-enable step is required** after the `0x02f0a0` pointer
+  reset, and no FIFO reset is required between identical `RDC` bursts. With
+  `0x01f00a = 1`, `RDC` writes into the same primary bank (`0x70/0x73`) window
+  (`30–36` / `0–4`), and unlike `MRR`, drives all four dbytes (`D0–D3`).

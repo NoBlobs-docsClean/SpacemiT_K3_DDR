@@ -3,7 +3,7 @@
 
 [Training behavior](07-training-behavior.md) · [ACSM encoding](appendix-acsm-encoding.md) · [Index](README.md)
 
-# WrLvl and RDC at 6400 MT/s (AK1, AJ2, AL1, AM1, AN1–AN13)
+# WrLvl and RDC at 6400 MT/s (AK1, AJ2, AL1, AM1, AN1–AN15)
 
 K3, 16 GB LPDDR5, two ranks per channel, frequency ratio 4,
 `SequenceCtrl = 0x100f`, both PHY controllers. Slot numbers are decimal
@@ -558,6 +558,25 @@ Measured `0x01<d>0aa` (`RxEn` delay) and `0x01<d>0b7`/`0x01<d>0b8` (`b7`/`b8` co
   4. **Batch 2 (`MR16`, `MR1`)**: 4 units (`ChA R0 → ChB R0 → ChA R1 → ChB R1`), each launching `MR16 = 0x40` (`7b00/0800` + `5b00/0000`) + `MR1` (`5b00/0000`), followed immediately by **1 per-unit ZQ MPC launch** in low-speed mode, then restoring `0x020042/44 = 0` (and both channels at batch exit).
   5. **After `LPCA` — Batch 3 (full MR table commit)**: 4 launches (`ChA R0 → ChB R0 → ChA R1 → ChB R1`) emitting **all MRs** (all shared MRs plus per-rank `MR12/14/15/17/24/30`, with `MR16 = (MR16 & 0xfb) | 0x41`), each entering/exiting low-speed clock mode, followed by **1 broadcast `MR16 |= 0x04` launch** (both channels, both ranks) in low-speed clock mode and final restore `0x020042/44 = 0`.
 - **`CSR[0x020041]` during SRAM loading vs launch**: **`0x020041 | pstate = 0x0000`** (with `0x02002a = 0x0001`) during **both** direct SRAM loading and ACSM launch throughout cold `DevInit` and `LPCA` (no `0x020041` or `0x020037[6]` toggle; `0x020041 = 1` is only enabled later in `WrLvl` and `RxEn`).
+
+<a id="an14"></a>
+
+## AN14 — Exact AN13 payloads, slot counts, and per-unit ZQ MPC at `6400 MT/s`
+
+- **Post-`MemResetL` flush (`MsgMisc = 0x01`, `mult_en = 1`)**: **not** a single `4b00/0000` pair. In low-speed clock mode (`0x020042 = 0x0108`, `0x020044 = 0x0006`), it queues **14 slots** (7 NOP pairs): `8` units (`7b00 / 0000`), `10` units (`1b00 / 0400`), `1` unit (`0000 / 0000`), `150` units (`5b00 / 4800`), followed by the 6-slot flush tail (`16` units `7b00 / 0400`, `1` unit `0000 / 0000`, `10` units `1b00 / 0400`), then launches and restores `0x020042/44 = 0`.
+- **Initial `MR28` operand**: uses the **unmodified `MR28` shadow** from the message block (`MR28_A0/A1/B0/B1`, no OR/masking). Each of the 4 `MR28` launches is **14 slots** (`2` lead `4b00/0000` + `4` `MR28` + `2` trail `5b00/0000` + `6` flush tail).
+- **Batch 2 (`MR16`, `MR1`) slot count**: **22 slots** per unit (`2` lead `4b00/0000` + `4` `MR16 = 0x40` + `2` `7b00/0800` + `2` `5b00/0000` + `4` `MR1` + `2` `5b00/0000` + `6` flush tail).
+- **Batch 3 (full MR table commit) order and slot count**: iterates **22 MRs** in the order
+  `MR16, MR18, MR1, MR2, MR3, MR20, MR10, MR28, MR41, MR46, MR17, MR11, MR13, MR21, MR22, MR25, MR12, MR14, MR15, MR24, MR30, MR19`
+  (not the 18-MR Chapter 07 list), for **148 slots** per unit: `2` lead (`4b00/0000`) + `8` (`MR16`: 4 MRW + `7b00/0800` + `5b00/0000`) + `6` (`MR3` preamble: `5b00/0000` + 2-slot `0x2c`/`0x2d` + `5b00/0000`) + `21 × 6 = 126` (remaining 21 MRs, each 4 MRW + `5b00/0000`) + `6` (flush tail).
+- **Per-unit ZQ MPC**: **yes**, identical to the broadcast ZQ MPC except using the per-unit `cs` mask (`cs = 1` for R0, `cs = 2` for R1) — **`OP = 0x86`** (`cmd 0x25` + `cmd 0x26`), preceded by `4b00/0000` (5 units, 2 slots), followed by a **single 16-unit NOP (`7b00/0400`, 2 slots)** plus the **6-slot flush tail** (`16` units `7b00/0400`, `1` unit `0000/0000`, `10` units `1b00/0400`) = **12 slots total** (48 halfwords).
+
+<a id="an15"></a>
+
+## AN15 — `0x01<d>0b9` capture enable in 1D and 2D `RdDQS`
+
+- **Broadcast write and pre-launch readback (`Pattern 4` slots `200–217` and `Pattern 0` 2D)**: neither 1D nor 2D `RdDQS` writes `0x01f0b9` or `0x01f0ba`; **both inherit `0x01<d>0b9 = 0x0001` and `0x01<d>0ba = 0x0001`** on all four dbytes from `RxEn`.
+- **Erratum to Chapter 07 line 615**: `0x01f0b9 = 0x00ff` belongs to `WrDq`, not `RdDQS`. Use **`0x01f0b9 = 0x0001`** and **`0x01f0ba = 0x0001`** for both 1D (`Pattern 4`) and 2D (`Pattern 0`) `RdDQS`.
 
 <a id="diagnostic"></a>
 

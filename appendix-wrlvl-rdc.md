@@ -3,7 +3,7 @@
 
 [Training behavior](07-training-behavior.md) · [ACSM encoding](appendix-acsm-encoding.md) · [Index](README.md)
 
-# WrLvl and RDC at 6400 MT/s (AK1, AJ2, AL1, AM1, AN1–AN17)
+# WrLvl and RDC at 6400 MT/s (AK1, AJ2, AL1, AM1, AN1–AN19)
 
 K3, 16 GB LPDDR5, two ranks per channel, frequency ratio 4,
 `SequenceCtrl = 0x100f`, both PHY controllers. Slot numbers are decimal
@@ -607,6 +607,95 @@ Measured `0x01<d>0aa` (`RxEn` delay) and `0x01<d>0b7`/`0x01<d>0b8` (`b7`/`b8` co
   5. Execute the **second 12-slot post-switch launch** (`4b00/0000` + `7b00/0800` + `5b00/0000` + 6-slot flush tail) **still in low-speed clock mode** (`CSR[0x020042] = 0x0108`, `CSR[0x020044] = 0x0006`, both channels enabled).
   6. **After** the second 12-slot launch completes, restore high-speed clock mode (`CSR[0x020042] = 0x0000`, `CSR[0x020044] = 0x0000`, wait `11 µs`).
 - **Between the last `RxEn` restore and the first 5-MRW `RDC` setup**: **no** additional FSP-activation or clock-switch operation is required. The selected FSP is already active for high-speed reads after step 6 above (and is already used by `RxEn`); the only FSP-switch PHY register update that must already be in place for `1D RdDQS` is step 3 (`CSR[0x020015 | pstate]`, `0x01f00b | pstate`, `0x01f005 | pstate`).
+
+<a id="an18"></a>
+
+## AN18 — `RdDQS` axes and Pattern 0 (`WFF`/`RFF`) slots at `6400 MT/s`
+
+- **Reconciling `0x01<d><l>4e/4f` and `0x01<d><l>10..13` (both 1D and 2D `RdDQS`)**:
+  - **Yes — the same axis mapping holds for both 1D and 2D `RdDQS`**:
+    - **`CSR[0x01<d><l>4e]`** (Pass 1 / rising `RxClkT`) and **`CSR[0x01<d><l>4f]`** (Pass 2 / falling `RxClkC`) are the **outer RX VrefDAC** registers (`0..127`).
+    - **`CSR[0x01<d><l>10..13]`** are the **inner packed `RxClk` delay** registers (`0x10` = Rank 0 Pass 1 `RxClkT`, `0x11` = Rank 1 Pass 1 `RxClkT`, `0x12` = Rank 0 Pass 2 `RxClkC`, `0x13` = Rank 1 Pass 2 `RxClkC`).
+    - `WrDq` transmit DQ delays use **`CSR[0x01<d><l>26..29]`**, not `0x10..13`. (The early summary lines in Chapter 07 have been updated to match.)
+- **Pattern 0 `WFF`/`RFF` length (`200–221` vs `200–219`)**:
+  - On K3 at `6400 MT/s` (`DfiFreqRatio = 4`), **both `RdDQS 2D` and `WrDq`** use the identical **22-slot sequence (`200–221`, `CSR[0x020022 | pstate] = 200`, `CSR[0x020023 | pstate] = 221`)** with `CSR[0x070060] = 0x008c`, `CSR[0x070065] = 0x0000`, `CSR[0x020027] = 0x000f`.
+  - The earlier 20-slot (`200–219`) table simply omitted the two trailing all-zero padding slots `220–221` emitted by the final `DES` terminator (and retained `S3[4] = 1` from a Rank 1 capture). No configuration on K3 at `6400 MT/s` selects `200–219`.
+- **Complete 22-slot Pattern 0 table (`200–221`) at `6400 MT/s`**:
+  - Rank-dependent slots are **`204, 205, 206, 208, 212, 213, 214, 216`**: **Rank 0 (`cs = 1`)** uses `S0[15:14] = 0b01` (`0x4xxx`) with **`S3[4] = 0`**; **Rank 1 (`cs = 2`)** uses `S0[15:14] = 0b10` (`0x8xxx`) with **`S3[4] = 1`** (`0x0010`). All other slots are identical across ranks:
+
+  | Slot | Rank 0 (`cs = 1`) | Rank 1 (`cs = 2`) | Role |
+  |---:|---|---|---|
+  | `200` | `0000 0000 0000 0080` | `0000 0000 0000 0080` | Lead `DES` |
+  | `201` | `0000 0000 0000 0000` | `0000 0000 0000 0000` | Companion |
+  | `202` | `0000 0000 0000 2b00` | `0000 0000 0000 2b00` | Lead NOP (`r = 10` lo) |
+  | `203` | `0000 0000 0000 0400` | `0000 0000 0000 0400` | Lead NOP (`r = 10` hi) |
+  | `204` | `4000 0000 0000 0400` | `8000 0000 0000 0410` | `DES` |
+  | `205` | `401c 00d0 0000 0000` | `801c 00d0 0000 0010` | `CAS(WS_WR)` |
+  | `206` | `4060 0084 0000 7f00` | `8060 0084 0000 7f10` | `WFF` |
+  | `207` | `0000 0000 0000 0000` | `0000 0000 0000 0000` | Companion |
+  | `208` | `4000 0000 0000 0400` | `8000 0000 0000 0410` | `DES` |
+  | `209` | `0000 0000 0000 0000` | `0000 0000 0000 0000` | Companion |
+  | `210` | `0000 0000 0000 3f00` | `0000 0000 0000 3f00` | `WFF→RFF` NOP (`r = 11` lo) |
+  | `211` | `0000 0000 0000 0400` | `0000 0000 0000 0400` | `WFF→RFF` NOP (`r = 11` hi) |
+  | `212` | `4000 0000 0000 0400` | `8000 0000 0000 0410` | `DES` |
+  | `213` | `402c 0d00 0000 0000` | `802c 0d00 0000 0010` | `CAS(WS_RD)` |
+  | `214` | `4020 0803 0000 7f00` | `8020 0803 0000 7f10` | `RFF` |
+  | `215` | `0000 0000 0000 0000` | `0000 0000 0000 0000` | Companion |
+  | `216` | `4000 0000 0000 2e00` | `8000 0000 0000 2e10` | `DES` (`wait = 4`) |
+  | `217` | `0000 0000 0000 0400` | `0000 0000 0000 0400` | Companion |
+  | `218` | `0000 0000 0000 0500` | `0000 0000 0000 0500` | Trailing `DES` #1 |
+  | `219` | `0000 0000 0000 0000` | `0000 0000 0000 0000` | Companion |
+  | `220` | `0000 0000 0000 0000` | `0000 0000 0000 0000` | Trailing `DES` #2 |
+  | `221` | `0000 0000 0000 0000` | `0000 0000 0000 0000` | Companion |
+
+<a id="an19"></a>
+
+## AN19 — `MxRdLat` measurement contract
+
+- **Channel and rank selection**:
+  - **Channels**: both channels enabled simultaneously (`0x020072 = CsPresentChA`, `0x020073 = CsPresentChB`, `0x02007e = 0`, `0x02007a = 0`, plus a `CSR[0x02f0a0]` 32-DFI-clock pulse).
+  - **Ranks**: iterates **`rank = 1` down to `0`**, skipping any rank absent in `CsPresent`.
+- **Initial comparator and pattern-generator controls**:
+  - `CSR[0x01ffb0] = CSR[0x0100b0] | 0x0004` (at `DfiFreqRatio == 4`).
+  - `CSR[0x07f060] = 0x0088` (or `0x008c` when inverted-pattern mode is enabled; `0x0008`/`0x000c` at ratio 2), `CSR[0x07f061..64] = 0xffff`, `CSR[0x07f065] = 0x0000`.
+  - 5-write sticky clear on `CSR[0x01f0bb]` (`0x0000 → 0x01ff → 0x03ff → 0x01ff → 0x0000`).
+  - `CSR[0x01f0b9] = 0x00ff`, `CSR[0x01f0ba] = 0x0001`, `CSR[0x01f0a7] = 0x0000`, `CSR[0x01f0b3] = 0x01ff`, `CSR[0x01f0b4] = 0x01ff`, `CSR[0x01f0b1] = 0x0001`.
+  - Arm comparator bit 0 on active dbytes: `CSR[0x01ffb5] = 0x0000`, then `CSR[0x01<d>fb5] = 0x0001` (clearing lane 8 `0x01f8b5 = 0` when DBI is disabled).
+  - `CSR[0x07f0d6] = 0x0100`, `CSR[0x07f0d7] = 0x0100`, pulse `CSR[0x020079]` (`1 → 0`), `CSR[0x07f011] = 0x0016` (or `0x0010` when Pattern 0 write-FIFO mode is not active).
+  - Burst repeat count `CSR[0x020027] = 0x000f` (`16` bursts), or `0x0000` (`1` burst) when `MsgMisc[2]` is set.
+- **ACSM payload (11 command calls → 20 slots, `slots 0–19`, `start = 0`, `stop = 19` at `6400 MT/s`)**:
+  - The 11 command calls expand to **20 ACSM slots (`0–19`)** starting at slot `0` — the same `WFF → RFF` body as Pattern 0 without the 4-slot `200–203` preamble, with `cs = 0` on idle `DES` slots (`0, 4, 8, 12`) and an extra 2-slot `DES` end-of-burst flush (`18–19`):
+
+  | Slot | Rank 1 (`cs = 2`) | Rank 0 (`cs = 1`) | Role |
+  |---:|---|---|---|
+  | `0` | `0000 0000 0000 0400` | `0000 0000 0000 0400` | `DES` |
+  | `1` | `801c 00d0 0000 0010` | `401c 00d0 0000 0000` | `CAS(WS_WR)` |
+  | `2` | `8060 0084 0000 7f10` | `4060 0084 0000 7f00` | `WFF` |
+  | `3` | `0000 0000 0000 0000` | `0000 0000 0000 0000` | Companion |
+  | `4` | `0000 0000 0000 0400` | `0000 0000 0000 0400` | `DES` |
+  | `5` | `0000 0000 0000 0000` | `0000 0000 0000 0000` | Companion |
+  | `6` | `0000 0000 0000 3f00` | `0000 0000 0000 3f00` | `WFF→RFF` NOP (`r = 11` lo) |
+  | `7` | `0000 0000 0000 0400` | `0000 0000 0000 0400` | `WFF→RFF` NOP (`r = 11` hi) |
+  | `8` | `0000 0000 0000 0400` | `0000 0000 0000 0400` | `DES` |
+  | `9` | `802c 0d00 0000 0010` | `402c 0d00 0000 0000` | `CAS(WS_RD)` |
+  | `10` | `8020 0803 0000 7f10` | `4020 0803 0000 7f00` | `RFF` |
+  | `11` | `0000 0000 0000 0000` | `0000 0000 0000 0000` | Companion |
+  | `12` | `0000 0000 0000 2e00` | `0000 0000 0000 2e00` | `DES` (`wait = 4`) |
+  | `13` | `0000 0000 0000 0400` | `0000 0000 0000 0400` | Companion |
+  | `14` | `0000 0000 0000 0500` | `0000 0000 0000 0500` | Trailing `DES` #1 |
+  | `15` | `0000 0000 0000 0000` | `0000 0000 0000 0000` | Companion |
+  | `16` | `0000 0000 0000 0000` | `0000 0000 0000 0000` | Trailing `DES` #2 |
+  | `17` | `0000 0000 0000 0000` | `0000 0000 0000 0000` | Companion |
+  | `18` | `0000 0000 0000 0000` | `0000 0000 0000 0000` | Trailing `DES` #3 |
+  | `19` | `0000 0000 0000 0000` | `0000 0000 0000 0000` | Companion |
+
+- **Candidate order**: **ascending `cand = start_cand .. 31` (`0x00..0x1f`, inclusive)**, starting at `0` for Rank 1 and resuming from the running maximum `overall_lat` for Rank 0. For each candidate:
+  1. Write `cand` to `CSR[0x02f00d | pstate]` and every active dbyte's `CSR[0x01<d>000 | pstate]`.
+  2. Wait `20` DFI clocks.
+  3. Pulse `CSR[0x02f0a0]` (`1`, wait 32 DFI clocks, `0`).
+  4. Launch ACSM `slots 0–19` with `CSR[0x020027] = 0x000f` (or `0` if `MsgMisc[2] = 1`).
+- **Pass condition on `CSR[0x01<d>0bd]`**: bitwise-OR `CSR[0x01<d>0bd]` across all active dbytes, then issue the 5-write sticky clear on `CSR[0x01f0bb]`. The candidate **passes iff the OR is `0x0000`** (`CSR[0x01<d>0bd] == 0` on every active dbyte). Stop at the **first (smallest) passing candidate** for that rank.
+- **Aggregation across ranks and teardown**: take **`overall_lat = max(overall_lat, rank_cand)`** across all present ranks (fail if no rank passes), compute **`min(overall_lat + DFIMRLMargin, 31)`**, write it to `CSR[0x02f00d | pstate]` and every active dbyte's `CSR[0x01<d>000 | pstate]`, pulse `CSR[0x02f0a0]`, and clear `CSR[0x01f0b3] = 0`, `CSR[0x01f0b4] = 0`, `CSR[0x01f0b1] = 0`.
 
 <a id="diagnostic"></a>
 

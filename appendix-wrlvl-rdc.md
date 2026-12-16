@@ -3,7 +3,7 @@
 
 [Training behavior](07-training-behavior.md) · [ACSM encoding](appendix-acsm-encoding.md) · [Index](README.md)
 
-# WrLvl and RDC at 6400 MT/s (AK1, AJ2, AL1, AM1, AN1–AN12)
+# WrLvl and RDC at 6400 MT/s (AK1, AJ2, AL1, AM1, AN1–AN13)
 
 K3, 16 GB LPDDR5, two ranks per channel, frequency ratio 4,
 `SequenceCtrl = 0x100f`, both PHY controllers. Slot numbers are decimal
@@ -544,6 +544,20 @@ Measured `0x01<d>0aa` (`RxEn` delay) and `0x01<d>0b7`/`0x01<d>0b8` (`b7`/`b8` co
   - Uses standard **2-slot MRWs** with **`S3 = S7 = 0x0010` whenever `cs & 2` is set** (both `cs = 2` Rank 1 and `cs = 3` both ranks), and `S3 = S7 = 0x0000` for `cs = 1` (Rank 0).
   - Example `MR12` (`ma = 0x0c`, `op = 0x27`): Rank 0 `4658 0000 0000 0000` / `5388 0000 0000 0000`; Rank 1 `8658 0000 0000 0010` / `9388 0000 0000 0010`.
   - Trailing delay at `6400 MT/s`: **`0000 0000 0000 0b00` / `0000 0000 0000 0800`** (`r = 16`, 34 DFI clocks; not `2b00 / 0000`).
+
+<a id="an13"></a>
+
+## AN13 — Cold DevInit burst boundaries, ZQ MPC transition, and `0x020041`
+
+- **Full replacement in cold `DevInit` (`MsgMisc = 0x01`, `mult_en = 1`, `MsgMisc[3] = 0`)**: the single-channel, single-rank, low-speed 4-slot MRW path of AN12 replaces the **entire** cold `DevInit` MRW sequence — **including all shared MRs**. No combined `cs = 3` / `2b00` high-speed burst is used on this path.
+- **Unit order and per-unit launch boundaries**: every per-unit batch runs in **`ChA R0 → ChB R0 → ChA R1 → ChB R1`** order, with **one ACSM one-shot launch per `(channel, rank)` unit** (`ChA`: `020072/73/7e/7a = 0003/0000/0000/00f0`; `ChB`: `0000/0003/0000/000f`; `cs = 1` for R0, `cs = 2` for R1). Each unit enters low-speed clock mode (`0x020042 = 0x0108`, `0x020044 = 0x0006`, wait 11 µs) before launch and restores `0x020042 = 0`, `0x020044 = 0` (wait 11 µs) after launch; both channels (`0003/0003/0000/0000`) are restored at the end of each batch.
+- **Exact cold `DevInit` sequence and clock state at the ZQ MPC transition**:
+  1. **Post-`MemResetL` NOP flush**: low-speed clock (`0x0108 / 0x0006`) → low-speed NOP burst → restore `0x020042 = 0`, `0x020044 = 0`.
+  2. **Batch 1 (`MR28`)**: 4 launches (`ChA R0 → ChB R0 → ChA R1 → ChB R1`, 4-slot `MR28` + `5b00/0000`), ending with `0x020042 = 0`, `0x020044 = 0` and both channels restored (`0003/0003/0000/0000`).
+  3. **Transition to ZQ MPC**: entered with **high-speed clock (`0x020042/44 = 0`)** and **both channels enabled**; ZQ MPC then switches to **low-speed clock (`0x020042 = 0x0108`, `0x020044 = 0x0006`, wait 11 µs)** and issues **1 broadcast ZQ MPC launch** (both channels, both ranks, `4b00/0000` lead + `0x25`/`0x26` MPC + 16-unit NOP), leaving the low-speed clock active into Batch 2.
+  4. **Batch 2 (`MR16`, `MR1`)**: 4 units (`ChA R0 → ChB R0 → ChA R1 → ChB R1`), each launching `MR16 = 0x40` (`7b00/0800` + `5b00/0000`) + `MR1` (`5b00/0000`), followed immediately by **1 per-unit ZQ MPC launch** in low-speed mode, then restoring `0x020042/44 = 0` (and both channels at batch exit).
+  5. **After `LPCA` — Batch 3 (full MR table commit)**: 4 launches (`ChA R0 → ChB R0 → ChA R1 → ChB R1`) emitting **all MRs** (all shared MRs plus per-rank `MR12/14/15/17/24/30`, with `MR16 = (MR16 & 0xfb) | 0x41`), each entering/exiting low-speed clock mode, followed by **1 broadcast `MR16 |= 0x04` launch** (both channels, both ranks) in low-speed clock mode and final restore `0x020042/44 = 0`.
+- **`CSR[0x020041]` during SRAM loading vs launch**: **`0x020041 | pstate = 0x0000`** (with `0x02002a = 0x0001`) during **both** direct SRAM loading and ACSM launch throughout cold `DevInit` and `LPCA` (no `0x020041` or `0x020037[6]` toggle; `0x020041 = 1` is only enabled later in `WrLvl` and `RxEn`).
 
 <a id="diagnostic"></a>
 

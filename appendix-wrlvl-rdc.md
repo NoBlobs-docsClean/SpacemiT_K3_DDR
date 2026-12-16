@@ -3,7 +3,7 @@
 
 [Training behavior](07-training-behavior.md) · [ACSM encoding](appendix-acsm-encoding.md) · [Index](README.md)
 
-# WrLvl and RDC at 6400 MT/s (AK1, AJ2, AL1, AM1, AN1–AN20)
+# WrLvl and RDC at 6400 MT/s (AK1, AJ2, AL1, AM1, AN1–AN21)
 
 K3, 16 GB LPDDR5, two ranks per channel, frequency ratio 4,
 `SequenceCtrl = 0x100f`, both PHY controllers. Slot numbers are decimal
@@ -783,3 +783,84 @@ the internal fetch mechanism. To validate the correction independently,
 compare the same short payload with and without the clear, verify the
 written words, and record elapsed ticks, polls and passing taps separately.
 A shorter interval alone does not establish a passing eye.
+
+## AN21 — Pre-Launch State and Working-RDC Transitions for First Pattern 4 Comparison
+
+Immediately before the first `1D RdDQS` Pattern 4 (`slots 200–217`) launch at
+`6400 MT/s` (`P0`, `MR1 = 0x58`, `MR20 = 0x02` differential `RDQS`), the
+expected PHY register state is:
+
+### Read-mode and strobe-select CSRs (`0x020015`, `0x01<d>00b`, `0x01<d>005`)
+
+- `0x020015` (P0) = **`0x0001`**: computed during the cold FSP-OP switch as
+  `(MR20 & 0x0c) | ((MR1 >> 3) & 1)`, and untouched by `WrLvl`, `RxEn`, or
+  `1D RdDQS`.
+- `0x01<d>00b` (`d = 0..3`, P0) = **`0x0000`**: computed as
+  `((MR20 & 0x03) == 0) ? 2 : 0`. Temporarily set to `2` during `WrLvl`
+  WCK2CK feedback and cleared back to `0` at `WrLvl` exit; untouched by `RxEn`
+  and `1D RdDQS`.
+- `0x01<d>005` (`d = 0..3`, P0) = **`0x0000`**: computed as
+  `((MR20 & 0x03) == 0) ? 1 : 0`. Saved and restored across `WrLvl` (`0` for
+  differential `RDQS`); untouched by `RxEn` and `1D RdDQS`.
+
+Non-zero `0x01<d>00b` (`2`) or `0x01<d>005` (`1`) applies only when
+`MR20[1:0] == 0` (WCK-as-read-strobe mode) or during `WrLvl` feedback.
+
+### Data routing and comparator CSRs
+
+- **Master / ACSM (`0x0200xx`)**: `0x020022 = 0x00c8` (`200`),
+  `0x020023 = 0x00d9` (`217`), `0x02002a = 0x0001`, `0x020041 = 0x0000`,
+  `0x020042 = 0x0000`, `0x020044 = 0x0000`, `0x02006e = 0x0001`,
+  `0x020072 = 0x0003`, `0x020073 = 0x0003`, `0x02007a = 0x0000`,
+  `0x02007e = 0x0000`, `0x020079 = 0x0040`, `0x0200c0 = 0x0000`,
+  `0x0200c1 = 0x0000`.
+- **Per-dbyte (`0x01<d>0xx`, `d = 0..3`, P0)**: `0x01<d>001 = 0x0000`,
+  `0x01<d>00a = 0x0001`, `0x01<d>056 = 0x0001`, `0x01<d>0a7 = 0x0000`,
+  `0x01<d>080..087` = board DQ swizzle table, `0x01<d>0b0 = 0x0034` (at 4:1
+  clock ratio; `0x0030` at 2:1), `0x01<d>0b1 = 0x0001`, `0x01<d>0b3 = 0x0001`,
+  `0x01<d>0b4 = 0x0001`, `0x01<d><l>b5 = 0x2801` (rising Pass 1; `0x1401`
+  falling Pass 2), `0x01<d>0b9 = 0x0001`, `0x01<d>0ba = 0x0001`,
+  `0x01<d>0be = 0x0001` (`l = 0`) / `0x0000` (`l = 1..8`), and trained `RxEn`
+  gates in `0x01<d>020` (R0) / `0x01<d>021` (R1). `0x03f084 = 0x0001`.
+  `0x01<d>009` is not modified by `1D RdDQS`.
+
+### Pattern generator CSRs
+
+- `0x070011 = 0x0010` (RDC static compare mode; `0x0016` is Pattern 0 only).
+- `0x070060 = 0x0085` (4:1 ratio | static pattern | enable, written last after
+  the compare masks and lane words).
+- `0x070061 = 0xffff`, `0x070062 = 0x007f`, `0x070063 = 0xffff`,
+  `0x070064 = 0x007f` (upper halves implement 7 bits `[6:0]`).
+- `0x070065 = 0x01ff` (all 9 lanes enabled).
+- `0x0700d6 = 0x0000`, `0x0700d7 = 0x0000`.
+- `0x070<l>24..2b`: `0xa536` across all 8 words for even lanes (`l = 0, 2, 4, 6`)
+  and DMI (`l = 8`), and `0x5ac9` across all 8 words for odd lanes
+  (`l = 1, 3, 5, 7`), matching DRAM `MR33 = 0x36`, `MR34 = 0xa5`,
+  `MR31 = MR32 = 0xaa`.
+
+### Distinguishing a working RDC data path from valid beat counts with no pattern response
+
+Because `0xa536` and `0x5ac9` each contain exactly 8 ones and 8 zeros per
+16-UI burst, a valid `RDQS` strobe (`b8` beat count valid) paired with a
+constant (stuck-low/stuck-high) or uncorrelated DQ stream produces
+approximately half-beat mismatches (`510..512` out of `1024` compared beats)
+across every delay tap and every Vref row.
+
+A working RDC data path is distinguished by three transitions:
+
+1. **Delay-tap eye opening**: sweeping `0x01<d><l>10` across one UI drops `b7`
+   from `~512` outside the eye to **`0`** over a contiguous passing window
+   before rising back to `~512` on the far edge.
+2. **Vref sensitivity**: stepping `RxVref` (`0x01<d><l>4e/4f`) shifts the
+   passing-window edges across rows (`b7` changes at the boundaries); zero
+   Vref sensitivity across rows indicates no data eye is being sampled.
+3. **Constant-pattern polarity flip**: programming DRAM
+   `MR33 = MR34 = 0x00` vs `0xff` (with `MR31 = MR32 = 0x00`) while holding the
+   pattern generator at `0x0000` (and then `0xffff`) flips `b7` cleanly between
+   **`0`** (matching polarity) and **`1024`** (inverted polarity) on a working
+   DRAM-to-PHY data path. If `b7` tracks only the pattern-generator polarity
+   and ignores `MR33/MR34`, the PHY receiver is sampling a constant level
+   rather than DRAM RDC data. If `0x00`/`0xff` flips `0` ↔ `1024` while
+   `0xa536`/`0x5ac9` stays near `512`, the DRAM is driving RDC data but the
+   byte order (`MR33` low / `MR34` high), lane inversion (`MR31/MR32`), or DQ
+   swizzle (`0x01<d>080..087`) does not match the pattern generator.

@@ -3,7 +3,7 @@
 
 [Training behavior](07-training-behavior.md) · [ACSM encoding](appendix-acsm-encoding.md) · [Index](README.md)
 
-# WrLvl and RDC at 6400 MT/s (AK1, AJ2, AL1, AM1, AN1–AN15)
+# WrLvl and RDC at 6400 MT/s (AK1, AJ2, AL1, AM1, AN1–AN16)
 
 K3, 16 GB LPDDR5, two ranks per channel, frequency ratio 4,
 `SequenceCtrl = 0x100f`, both PHY controllers. Slot numbers are decimal
@@ -577,6 +577,20 @@ Measured `0x01<d>0aa` (`RxEn` delay) and `0x01<d>0b7`/`0x01<d>0b8` (`b7`/`b8` co
 
 - **Broadcast write and pre-launch readback (`Pattern 4` slots `200–217` and `Pattern 0` 2D)**: neither 1D nor 2D `RdDQS` writes `0x01f0b9` or `0x01f0ba`; **both inherit `0x01<d>0b9 = 0x0001` and `0x01<d>0ba = 0x0001`** on all four dbytes from `RxEn`.
 - **Erratum to Chapter 07 line 615**: `0x01f0b9 = 0x00ff` belongs to `WrDq`, not `RdDQS`. Use **`0x01f0b9 = 0x0001`** and **`0x01f0ba = 0x0001`** for both 1D (`Pattern 4`) and 2D (`Pattern 0`) `RdDQS`.
+
+<a id="an16"></a>
+
+## AN16 — `MR3` preamble halfwords, flush-tail scope, `MR46`, and per-unit indexing
+
+- **`MR3` preamble commands `0x2c`/`0x2d` (exact 8 halfwords)**: emitted **immediately before `MR3`**, bracketed by `5b00 / 0000` (6-unit NOP, 2 slots) before and `5b00 / 0000` (2 slots) after, followed immediately by the 4-slot `MR3` write:
+  - **Rank 0 (`cs = 1`)**: `5c38 0000 0000 0000` (`0x2c`), `6040 0000 0000 0000` (`0x2d`).
+  - **Rank 1 (`cs = 2`)**: `9c38 0000 0000 0010` (`0x2c`), `a040 0000 0000 0010` (`0x2d`).
+- **6-slot flush tail scope**: **yes**, the 6-slot flush tail (`7b00/0400`, `0000/0000`, `1b00/0400`) applies unconditionally to every low-speed MRW launch:
+  - Standalone low-speed `MR12`: `2` (`4b00/0000`) + `4` (`MR12`) + `2` (`5b00/0000`) + `6` (flush tail) = **14 slots**.
+  - Final broadcast `MR16 |= 0x04` (`cs = 3`, both channels): splits around the FSP-OP switch into **two 12-slot launches**, each ending with the 6-slot flush tail — first `2` (`4b00/0000`) + `4` (`MR16`, `S0 = ec58`, `S3 = S11 = 0010`) + `6` (flush tail), followed by the FSP switch delay and a second 12-slot post-switch NOP flush (`2` `4b00/0000` + `2` `7b00/0800` + `2` `5b00/0000` + `6` flush tail).
+- **`MR46` and per-unit operand indexing**:
+  - **`MR46 = 0x00`** on all four units (no message-block input field).
+  - Every other MR in the 22-entry Batch 3 table is indexed **per unit (`A0`, `A1`, `B0`, `B1`)** from its 4-byte contiguous block in the message block (shared MRs simply hold identical bytes across `A0/A1/B0/B1` on K3).
 
 <a id="diagnostic"></a>
 

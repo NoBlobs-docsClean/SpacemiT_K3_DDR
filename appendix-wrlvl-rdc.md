@@ -3,7 +3,7 @@
 
 [Training behavior](07-training-behavior.md) · [ACSM encoding](appendix-acsm-encoding.md) · [Index](README.md)
 
-# WrLvl and RDC at 6400 MT/s (AK1, AJ2, AL1, AM1, AN1–AN22)
+# WrLvl and RDC at 6400 MT/s (AK1, AJ2, AL1, AM1, AN1–AN23)
 
 K3, 16 GB LPDDR5, two ranks per channel, frequency ratio 4,
 `SequenceCtrl = 0x100f`, both PHY controllers. Slot numbers are decimal
@@ -882,3 +882,65 @@ A working RDC data path is distinguished by three transitions:
 - **Erratum**: the earlier `0x0001` example in AN17/AN21 was a documentation
   error from substituting `MR10 = 0x58` for `MR1 = 0xb0`. A value of `0x0001`
   applies only to a memory profile with `MR1[3] = 1` (and `MR20[3:2] = 0`).
+
+## AN23 — Independent `MRR` and PHY Rx-FIFO Capture to Separate Rejected `MRW` from Missing `DQ`
+
+To verify independently of the pattern generator and `b7`/`b8` comparator
+whether `MR33`/`MR34` reached the active FSP or whether DRAM `DQ` is missing at
+the receiver, issue a minimal `CAS(WS_RD)` + `MRR` one-shot and read the
+captured byte directly from the PHY Rx-FIFO.
+
+### Minimal `MRR` ACSM sequence
+
+1. Clear `CSR[0x01f00a] = 0x0000`, pulse `0x02f0a0` (`1` → 32 DFI clocks →
+   `0`), and reset `0x020022 | pstate = 0`, `0x020023 | pstate = 0`.
+2. Load a 4-slot one-shot at slots `0–3` (single rank `cs = 1` for R0 or
+   `cs = 2` for R1, active channel enabled in `0x020072/73/7a/7e`, high-speed
+   clock `0x020042 = 0`, `0x020044 = 0`):
+   - **Slot 0 (`CAS(WS_RD)`)**: `S0 = ((cs & 3) << 14) | 0x002c`,
+     `S1 = 0x0d00`, `S2 = 0x0000`, `S3 = (cs & 2) ? 0x0010 : 0x0000`.
+   - **Slot 1 (`MRR(ma)`)**:
+     `S0 = ((cs & 3) << 14) | 0x0018 | ((ma & 0x7f) << 7)`, `S1 = 0x0000`,
+     `S2 = 0x0000`, `S3 = (cs & 2) ? 0x0010 : 0x0000`.
+     - Example `S0` (R0 / R1): `MR5` (`0x05`) = `0x4298` / `0x8298`,
+       `MR6` (`0x06`) = `0x4318` / `0x8318`,
+       `MR8` (`0x08`) = `0x4418` / `0x8418`,
+       `MR33` (`0x21`) = `0x5098` / `0x9098`,
+       `MR34` (`0x22`) = `0x5118` / `0x9118`.
+   - **Slots 2–3 (trailing wait)**: 32-cycle timed NOP (`S3 = 0x7b00`,
+     `S7 = 0x0400`) so the `MRR` burst completes into the Rx-FIFO before
+     sequencer done.
+3. Launch the one-shot (`0–3`) and restore `CSR[0x01f00a] = 0x0001`.
+
+### PHY Rx-FIFO debug readback (per dbyte `d = 0..3`)
+
+1. Freeze Rx-FIFO readback: `CSR[0x01<d>072] = 0x0300`.
+2. For differential `RDQS` (`MR20[1:0] == 2`), use pointer CSR
+   `0x01<d><l>70` and data CSR `0x01<d><l>73` for the primary bank (or
+   `0x01<d><l>71` / `0x01<d><l>74` for the secondary bank).
+3. For each lane `l = 0..7`, compute the base FIFO pointer:
+   `base_ptr[l] = (CSR[0x01<d><l>70] >> 10) - 8` (at 4:1 clock ratio; subtract
+   `12` at 2:1).
+4. For each lane `l = 0..7`, sample bit `l` at `beat_offset = 4` (or sweep
+   `beat_offset = 0..7` to inspect all captured beats):
+   - Write `CSR[0x01<d>072] = ((base_ptr[l] + beat_offset) & 0x3f) | 0x00c0`.
+   - Wait ~0.3 µs (8 RTC ticks).
+   - Read `bit = CSR[0x01<d><l>73] & 1` and assemble `raw |= (bit << l)`.
+5. Release debug mode: `CSR[0x01<d>072] = 0x0000`, and unswizzle `raw` through
+   `0x01<d>080..087`.
+
+### Expected readback and isolation
+
+Read a read-only JEDEC ID register (`MR5` Manufacturer ID and `MR8`
+Density/Type) first, then read `MR33` and `MR34` after writing `0x00` and
+again after writing `0xff`:
+
+- **`MR5`/`MR8` valid JEDEC ID and `MR33`/`MR34` track `0x00` ↔ `0xff`**:
+  both `MRW` acceptance and DRAM-to-PHY `DQ` reception work; the `b7` failure
+  is inside the comparator/PG/delay-tap path.
+- **`MR5`/`MR8` valid JEDEC ID, but `MR33`/`MR34` stay unchanged**:
+  DRAM-to-PHY `DQ` reception works, and the `MR33`/`MR34` `MRW` was rejected
+  (or targeted the wrong FSP/rank).
+- **`MR5`/`MR8` themselves return `0x00`, `0xff`, or a stuck pattern**:
+  DRAM `DQ` is not reaching the PHY Rx-FIFO, independent of `MR33`/`MR34`
+  `MRW` acceptance.

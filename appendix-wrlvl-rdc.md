@@ -3,7 +3,7 @@
 
 [Training behavior](07-training-behavior.md) · [ACSM encoding](appendix-acsm-encoding.md) · [Index](README.md)
 
-# WrLvl and RDC at 6400 MT/s (AK1, AJ2, AL1, AM1, AN1–AN23)
+# WrLvl and RDC at 6400 MT/s (AK1, AJ2, AL1, AM1, AN1–AN24)
 
 K3, 16 GB LPDDR5, two ranks per channel, frequency ratio 4,
 `SequenceCtrl = 0x100f`, both PHY controllers. Slot numbers are decimal
@@ -900,8 +900,9 @@ captured byte directly from the PHY Rx-FIFO.
    - **Slot 0 (`CAS(WS_RD)`)**: `S0 = ((cs & 3) << 14) | 0x002c`,
      `S1 = 0x0d00`, `S2 = 0x0000`, `S3 = (cs & 2) ? 0x0010 : 0x0000`.
    - **Slot 1 (`MRR(ma)`)**:
-     `S0 = ((cs & 3) << 14) | 0x0018 | ((ma & 0x7f) << 7)`, `S1 = 0x0000`,
-     `S2 = 0x0000`, `S3 = (cs & 2) ? 0x0010 : 0x0000`.
+     `S0 = ((cs & 3) << 14) | 0x0018 | ((ma & 0x7f) << 7)`, **`S1 = 0x0003`**
+     (read-capture trigger; see AN24), `S2 = 0x0000`,
+     `S3 = (cs & 2) ? 0x0010 : 0x0000`.
      - Example `S0` (R0 / R1): `MR5` (`0x05`) = `0x4298` / `0x8298`,
        `MR6` (`0x06`) = `0x4318` / `0x8318`,
        `MR8` (`0x08`) = `0x4418` / `0x8418`,
@@ -944,3 +945,51 @@ again after writing `0xff`:
 - **`MR5`/`MR8` themselves return `0x00`, `0xff`, or a stuck pattern**:
   DRAM `DQ` is not reaching the PHY Rx-FIFO, independent of `MR33`/`MR34`
   `MRW` acceptance.
+
+## AN24 — Rx-FIFO Capture Enable, `MRR` `S1 = 0x0003` Trigger, and Pointer Semantics
+
+### Meaning of `0xfc00` (`ptr = 63`) and required `MRR` capture settings
+
+- Raw `0x01<d><l>70/71 = 0xfc00` (`bits [15:10] = 63`, i.e., `-1 mod 64`) is
+  the **reset / idle write-pointer state** indicating that zero beats have been
+  captured into the Rx-FIFO — **not** an inaccessible debug bank.
+- Three prerequisites are required for `MRR` data to enter the Rx-FIFO:
+  1. **`MRR` Slot 1 must set `S1 = 0x0003`** (read-capture / RxEn trigger,
+     matching `S1[1:0] = 3` in `RDC` Slot 10 `0x0803`; `S1 = 0x0000` issues
+     `MRR` on CA without opening the PHY Rx-FIFO capture window).
+  2. **Master capture / routing enables before launch**:
+     - `CSR[0x02002a | pstate] = 1`
+     - `CSR[0x020041 | pstate] = 1` (required for `MRR` capture; `1D RdDQS`
+       leaves `0x020041 = 0`)
+     - `CSR[0x020007 | pstate] |= 0x0100` (bit 8 enables the MRR / Rx-FIFO
+       capture path; clear bit 8 with `&= 0xfeff` and wait 20 DFI clocks when
+       finished)
+  3. **High-speed clock and channel gating**: `0x020042 = 0`, `0x020044 = 0`,
+     active channel enabled in `0x020072/73/7a/7e`, `0x01f00a = 0` across the
+     `MRR` launch and `1` afterward.
+
+### Expected `70/71` and `73/74` progression and freeze behavior
+
+- **Before first capture**: `0x01<d><l>70/71 = 0xfc00` (`ptr = 63`),
+  `0x01<d><l>73/74 = 0x0000`.
+- **After `MRR` done**: `70/71[15:10]` advances by the number of captured beats
+  (e.g., `+8` mod 64 for one BL16 differential-RDQS burst: `63 → 7`, raw
+  `0x1c00`, and `+8` on each subsequent capture).
+- **After freeze (`0x01<d>072 = 0x0300`)**: `0x01<d>072 = 0x0300` does **not**
+  modify `70/71[15:10]`; it only freezes/enables debug readback. After writing
+  `0x01<d>072 = ((base_ptr[l] + beat_offset) & 0x3f) | 0x00c0`, bit 0 of
+  `0x01<d><l>73/74` holds the captured DQ bit for lane `l`.
+
+### Settle delay after writing `0x01<d>072`
+
+- The intended settle is **8 DFI clocks**, which collapses to a **single
+  pacing read of `CSR[0x020024]`** (since `(8 + 1) >> shift < 16`). A longer
+  wait such as 300 ns (120 ticks at 400 MHz) is also safe.
+
+### Positive control independent of `MRR`
+
+- Run a single `RDC` one-shot (`slots 200–217`, which already carries
+  `S1 = 0x0803`) with `0x02002a | pstate = 1`, `0x020041 | pstate = 1`, and
+  `0x020007 | pstate |= 0x0100`, sampling `0x01<d><l>70/71` before and after
+  done. Advancing `70/71[15:10]` away from `63` (`0xfc00`) verifies Rx-FIFO
+  write-pointer and debug-bank access independently of `MRR`.

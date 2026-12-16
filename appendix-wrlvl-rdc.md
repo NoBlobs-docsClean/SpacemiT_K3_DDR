@@ -3,7 +3,7 @@
 
 [Training behavior](07-training-behavior.md) · [ACSM encoding](appendix-acsm-encoding.md) · [Index](README.md)
 
-# WrLvl and RDC at 6400 MT/s (AK1, AJ2, AL1, AM1, AN1–AN24)
+# WrLvl and RDC at 6400 MT/s (AK1, AJ2, AL1, AM1, AN1–AN25)
 
 K3, 16 GB LPDDR5, two ranks per channel, frequency ratio 4,
 `SequenceCtrl = 0x100f`, both PHY controllers. Slot numbers are decimal
@@ -993,3 +993,54 @@ again after writing `0xff`:
   `0x020007 | pstate |= 0x0100`, sampling `0x01<d><l>70/71` before and after
   done. Advancing `70/71[15:10]` away from `63` (`0xfc00`) verifies Rx-FIFO
   write-pointer and debug-bank access independently of `MRR`.
+
+## AN25 — `MRR` Pointer `63 → 12`, Valid Beat Window, and WCK Sync Requirement
+
+### `73/74` bit format and valid beat range after `63 → 12`
+
+- `0x01<d><l>73` and `0x01<d><l>74` are **single-bit registers (bit 0 only)**
+  per lane `l = 0..7` (not packed multi-beat samples). One byte is assembled by
+  reading bit 0 across lanes `0..7` at a given `0x01<d>072` address and
+  unswizzling through `0x01<d>080..087`.
+- Pulsing `0x02f0a0` (`1` → 32 DFI clocks → `0`) resets `70/71[15:10]` to `63`
+  (`0xfc00`, `-1 mod 64`). When a capture ends at `ptr = 12`, absolute
+  positions `0..12` were written into the 64-entry circular FIFO.
+- The valid 8-beat `MRR` payload window at 4:1 ratio is
+  **`[(ptr - 8) & 63 .. (ptr - 1) & 63]`** (`[4 .. 11]` for `ptr = 12`), with
+  the nominal sample at **`beat_offset = 4`** (`abs_pos = (ptr - 4) & 63 = 8`).
+- Positions `0–1` after `63 → 12` fall in the **leading/preamble** beats before
+  the `[4 .. 11]` payload window and are not a valid `MR5` response.
+- For differential `RDQS` (`MR20[1:0] == 2`), `0x70/0x73` is the Rank 0 bank
+  and `0x71/0x74` is the Rank 1 bank; both use `0x01<d>072 = 0x0300` (freeze)
+  and `0x00c0 | pos` (read address).
+
+### Read latency, capture reset order, and WCK sync for `MRR`
+
+- **Read latency**: `MRR` reuses the active `P0` read latency already in
+  `0x02003d/3e/3f` (`0x1004 / 0x1004 / 0x0414` at `6400 MT/s`) and the trained
+  `RxEn` gates in `0x01<d>020/21`; no separate read-latency programming is
+  required.
+- **Capture reset and launch order**:
+  1. Set `0x02002a | pstate = 1`, `0x020041 | pstate = 1`,
+     `0x020007 | pstate |= 0x0100`.
+  2. Set `0x01f00a = 0`, pulse `0x02f0a0` (`1` → 32 DFI clocks → `0`) to reset
+     `70/71` to `0xfc00`, and clear `0x020022/23`.
+  3. Launch the `MRR` one-shot, then restore `0x01f00a = 1`.
+  4. Freeze `0x01<d>072 = 0x0300`, read `ptr = 0x01<d><l>70 >> 10` (or `71`),
+     sample `0x01<d><l>73 & 1` (or `74`) at `0x01<d>072 = ((ptr - 4) & 0x3f) | 0x00c0`,
+     and release `0x01<d>072 = 0x0000`.
+  5. Clear `0x020007 | pstate &= 0xfeff`, wait 20 DFI clocks, and restore
+     `0x020041`/`0x02002a`.
+- **WCK sync requirement**: after `RxEn` restores `MR18`, WCK is not always-on
+  (`MR18[4] = 0`). A bare 4-slot `CAS(WS_RD) + MRR` without the leading WCK
+  sync preamble (and with `S2 = 0` on `CAS(WS_RD)` instead of `0x00d0`) leaves
+  WCK unsynced, causing the PHY to capture idle `0xff` across all `MA`s while
+  an 18-slot `RDC` burst (which includes the leading WCK sync slots `0–8`)
+  produces live data changes. To ensure WCK is locked for `MRR`, place
+  `MRR(ma)` (`S1 = 0x0003`) at **Slot 10 of the 18-slot `RDC` template**
+  (keeping slots `0–9` WCK sync + `CAS(WS_RD)` intact), or enable WCK
+  always-on (`MR18[4] = 1`) before the 4-slot `MRR`.
+- **Expected readback**: on a working `MRR`, `MR5` (Manufacturer ID, e.g.,
+  `0x01` / `0x06` / `0xff`) and `MR8` (Density/Type, non-`0xff` and distinct
+  from `MR5`) return consistent, distinct JEDEC bytes across all four dbytes at
+  `pos = (ptr - 4) & 63`.

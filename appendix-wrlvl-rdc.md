@@ -3,7 +3,7 @@
 
 [Training behavior](07-training-behavior.md) · [ACSM encoding](appendix-acsm-encoding.md) · [Index](README.md)
 
-# WrLvl and RDC at 6400 MT/s (AK1, AJ2, AL1, AM1, AN1–AN19)
+# WrLvl and RDC at 6400 MT/s (AK1, AJ2, AL1, AM1, AN1–AN20)
 
 K3, 16 GB LPDDR5, two ranks per channel, frequency ratio 4,
 `SequenceCtrl = 0x100f`, both PHY controllers. Slot numbers are decimal
@@ -696,6 +696,50 @@ Measured `0x01<d>0aa` (`RxEn` delay) and `0x01<d>0b7`/`0x01<d>0b8` (`b7`/`b8` co
   4. Launch ACSM `slots 0–19` with `CSR[0x020027] = 0x000f` (or `0` if `MsgMisc[2] = 1`).
 - **Pass condition on `CSR[0x01<d>0bd]`**: bitwise-OR `CSR[0x01<d>0bd]` across all active dbytes, then issue the 5-write sticky clear on `CSR[0x01f0bb]`. The candidate **passes iff the OR is `0x0000`** (`CSR[0x01<d>0bd] == 0` on every active dbyte). Stop at the **first (smallest) passing candidate** for that rank.
 - **Aggregation across ranks and teardown**: take **`overall_lat = max(overall_lat, rank_cand)`** across all present ranks (fail if no rank passes), compute **`min(overall_lat + DFIMRLMargin, 31)`**, write it to `CSR[0x02f00d | pstate]` and every active dbyte's `CSR[0x01<d>000 | pstate]`, pulse `CSR[0x02f0a0]`, and clear `CSR[0x01f0b3] = 0`, `CSR[0x01f0b4] = 0`, `CSR[0x01f0b1] = 0`.
+
+<a id="an20"></a>
+
+## AN20 — PHY `RdDCA`, PHY `WrDCA`, and `DRAM DFE` at `6400 MT/s`
+
+### PHY `RdDCA` (`SequenceCtrl[7]`) and PHY `WrDCA` (`SequenceCtrl[8]`)
+
+- **Precondition**: PHY `RdDCA` is skipped when `(MR20_A0 & 0x03) == 0` (RDQS disabled); it executes on K3 (`MR20_A0 = 0x02`). PHY `WrDCA` always executes when `SequenceCtrl[8]` is set.
+- **CSR pairs, fields, and granularity**:
+  - Swept **per rank**, written across all active dbytes for each candidate, then **scored and committed independently per dbyte**:
+    - **PHY `RdDCA`**: `CSR[0x01<d>0<0x62 + rank> | pstate]` and `CSR[0x01<d>0<0x64 + rank> | pstate]` (`d = 0..3`, `rank = 0..1`).
+    - **PHY `WrDCA`**: `CSR[0x01<d>0<0x5e + rank> | pstate]` and `CSR[0x01<d>0<0x60 + rank> | pstate]` (`d = 0..3`, `rank = 0..1`).
+  - **Bit-field encoding**: preserve the upper byte `[15:8]` unchanged from the pre-stage readback (e.g., `0x03` on K3, resting `0x0366`); encode complementary 4-bit nibbles `c` and `12 - c` in the lower byte `[7:0]`:
+    - First CSR (`0x62 + r` / `0x5e + r`): `(orig & 0xff00) | ((12 - c) << 4) | c`
+    - Second CSR (`0x64 + r` / `0x60 + r`): `(orig & 0xff00) | (c << 4) | (12 - c)`
+- **Candidate codes and order**: sweeps **all 13 codes `c = 0, 1, 2, ..., 12` (`0x00..0x0c`, ascending, step 1)** — not 3 codes (center `c = 6` gives `0x66`).
+- **ACSM pattern, comparator masks, and settling**:
+  - Writes `CSR[0x01f007 | pstate] = 1` on entry.
+  - After writing each candidate `c` across all active dbytes, issues a **`CSR[0x020079]` (`1 → 0`)** pulse (no separate multi-microsecond settle delay), then runs the standard 1D eye sweep:
+    - **PHY `RdDCA`**: 1D `RdDQS` (`Pattern 4` `RDC` `slots 200–217`, or `Pattern 0` `WFF/RFF` `slots 200–221` when selected; `CSR[0x01<d>fb5] = 0x2801` rising / `0x1401` falling; `0x01f0b9/ba = 1/1`).
+    - **PHY `WrDCA`**: 1D `WrDq` (`Pattern 0` `WFF/RFF` `slots 200–221`, `CSR[0x07f060] = 0x008c`, `CSR[0x07f065] = 0x0000`, `0x01f0b9 = 0x00ff`, `0x01f0ba = 1`, inner delay sweep on `0x01<d><l>26..29`).
+- **Scoring and commit rule**:
+  - For each candidate `c ∈ 0..12` and dbyte `d`, measures the per-lane 1D passing eye width (`right - left`) across all active lanes (`8` main lanes, or `9` with DBI) on both edges, recording `min_width[c][d]` (worst lane across both edges) and `sum_width[c][d]` (sum of lane widths).
+  - Selects the per-dbyte winner `c_best ∈ 0..12` that **maximizes `min_width[c][d]`**, breaking ties by **maximizing `sum_width[c][d]`** (strictly greater; smallest `c` wins exact ties), and writes the complementary nibble pair for `c_best` to `0x62+r`/`0x64+r` (`RdDCA`) or `0x5e+r`/`0x60+r` (`WrDCA`).
+- **State saved and restored**: saves on entry and restores on exit the upper byte `[15:8]` of the swept DCA CSRs, per-lane `RxClk` delays (`0x01<d><l>10..13`) and `RxVrefDAC` (`0x01<d><l>4e/4f`) for `RdDCA` or `TxDq` delays (`0x01<d><l>26..29`) for `WrDCA`, `CSR[0x01f009 | pstate]`, and `CSR[0x01<d><l>80]`.
+
+### `DRAM DFE` (`SequenceCtrl[10]`)
+
+- **`MR24` fields and candidate values**: sweeps **4 candidate DFE gain codes `g ∈ {0, 1, 2, 3}`** (ascending). Before each sweep, writes **`MR24 = (g << 4) | g`** (`0x00, 0x11, 0x22, 0x33` — lower-byte `MR24[3:0]` and upper-byte `MR24[7:4]` simultaneously) to every present rank via a single high-speed MRW (`tMRW = 64` DFI clocks).
+- **Measurement burst and aggregation**:
+  - For each `g ∈ 0..3`, runs a **1D `WrDq` eye sweep** (`Pattern 0` `WFF/RFF` `slots 200–221`, `8` main lanes or `9` with DBI) across all present ranks and both channels.
+  - Aggregates independently per **`(rank, channel, byte)`** (lower byte `dbyte 0`/`2` and upper byte `dbyte 1`/`3`), scoring each byte by its worst-lane passing eye width across its lanes.
+  - Independently selects **`g_lo ∈ 0..3`** (lower byte) and **`g_hi ∈ 0..3`** (upper byte) that **maximize** that byte's score (strictly greater; smallest `g` wins ties).
+- **Commit**: packs **`MR24 = (g_hi << 4) | g_lo`** per `(channel, rank)`, immediately emits per-channel, per-rank `MR24` MRWs, writes **`TrainedDRAMDFE_A0/A1/B0/B1`** in the message block, and updates the runtime `MR24` shadow values.
+
+### Failure conditions and `DisableTrainingLoop` retraining
+
+- **Failure conditions**:
+  - **PHY `RdDCA` / `WrDCA`**: fails if an underlying 1D eye sweep / ACSM launch fails or no valid candidate `c ∈ 0..12` is selected.
+  - **`DRAM DFE`**: fails if the maximum byte score across all four candidates `g ∈ 0..3` is **`0`** for any present `(rank, channel, byte)`.
+- **Earlier sweeps re-run when `DisableTrainingLoop` is clear**:
+  - **After PHY `RdDCA` (`SequenceCtrl[7]`)**: when `DisableTrainingLoop[1] == 0` and `SequenceCtrl[3]` (`RdDQS`) is enabled, sets `CSR[0x01f009 | pstate] = 4` (if `WrDq` is enabled) and **re-runs 1D `RdDQS`**.
+  - **After PHY `WrDCA` (`SequenceCtrl[8]`)**: when `DisableTrainingLoop[2] == 0`, **re-runs `WrDq`** (or the `WrLvl + 0x20` fallback if `SequenceCtrl[4] == 0` and `SequenceCtrl != 1`).
+  - **After `DRAM DFE` (`SequenceCtrl[10]`)**: **no** earlier sweep is re-run directly; `DRAM DFE` runs immediately before `WrDq`, so `WrDq` and the subsequent 2D `RdDQS` pass naturally execute with the newly committed `MR24`.
 
 <a id="diagnostic"></a>
 

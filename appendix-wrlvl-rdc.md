@@ -3,7 +3,7 @@
 
 [Training behavior](07-training-behavior.md) · [ACSM encoding](appendix-acsm-encoding.md) · [Index](README.md)
 
-# WrLvl and RDC at 6400 MT/s (AK1, AJ2, AL1, AM1, AN1–AN16)
+# WrLvl and RDC at 6400 MT/s (AK1, AJ2, AL1, AM1, AN1–AN17)
 
 K3, 16 GB LPDDR5, two ranks per channel, frequency ratio 4,
 `SequenceCtrl = 0x100f`, both PHY controllers. Slot numbers are decimal
@@ -591,6 +591,22 @@ Measured `0x01<d>0aa` (`RxEn` delay) and `0x01<d>0b7`/`0x01<d>0b8` (`b7`/`b8` co
 - **`MR46` and per-unit operand indexing**:
   - **`MR46 = 0x00`** on all four units (no message-block input field).
   - Every other MR in the 22-entry Batch 3 table is indexed **per unit (`A0`, `A1`, `B0`, `B1`)** from its 4-byte contiguous block in the message block (shared MRs simply hold identical bytes across `A0/A1/B0/B1` on K3).
+
+<a id="an17"></a>
+
+## AN17 — Cold FSP switch delay, clock state, and first `RDC`
+
+- **Exact sequence between the two final 12-slot launches (`MR16 |= 0x04` FSP-OP switch, when `(MR1 & 0x08) != 0` or `(MR20 & 0x0f) != 0`)**:
+  1. Execute the **first 12-slot launch** (`4b00/0000` + 4-slot `MR16 |= 0x04` broadcast `cs = 3`, both channels enabled + 6-slot flush tail) in **low-speed clock mode** (`CSR[0x020042] = 0x0108`, `CSR[0x020044] = 0x0006`).
+  2. Wait **`max(15 ns, 8 DFI clocks)`**.
+  3. Update the three per-Pstate read-mode / clock-mode CSRs from `MR1` and `MR20`:
+     - **`CSR[0x020015 | pstate] = (MR20 & 0x0c) | ((MR1 >> 3) & 1)`** (`0x0001` at `6400 MT/s` with `MR1 = 0x58`, `MR20 = 0x02`).
+     - **`CSR[0x01f00b | pstate] = ((MR20 & 0x03) == 0) ? 2 : 0`** (`0x0000` on K3).
+     - **`CSR[0x01f005 | pstate] = ((MR20 & 0x03) == 0) ? 1 : 0`** (`0x0000` on K3).
+  4. Wait **`max(200 ns, 8 DFI clocks)`**.
+  5. Execute the **second 12-slot post-switch launch** (`4b00/0000` + `7b00/0800` + `5b00/0000` + 6-slot flush tail) **still in low-speed clock mode** (`CSR[0x020042] = 0x0108`, `CSR[0x020044] = 0x0006`, both channels enabled).
+  6. **After** the second 12-slot launch completes, restore high-speed clock mode (`CSR[0x020042] = 0x0000`, `CSR[0x020044] = 0x0000`, wait `11 µs`).
+- **Between the last `RxEn` restore and the first 5-MRW `RDC` setup**: **no** additional FSP-activation or clock-switch operation is required. The selected FSP is already active for high-speed reads after step 6 above (and is already used by `RxEn`); the only FSP-switch PHY register update that must already be in place for `1D RdDQS` is step 3 (`CSR[0x020015 | pstate]`, `0x01f00b | pstate`, `0x01f005 | pstate`).
 
 <a id="diagnostic"></a>
 

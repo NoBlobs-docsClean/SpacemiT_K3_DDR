@@ -3,7 +3,7 @@
 
 [Training behavior](07-training-behavior.md) · [ACSM encoding](appendix-acsm-encoding.md) · [Index](README.md)
 
-# WrLvl and RDC at 6400 MT/s (AK1, AJ2, AL1, AM1, AN1–AN27)
+# WrLvl and RDC at 6400 MT/s (AK1, AJ2, AL1, AM1, AN1–AN28)
 
 K3, 16 GB LPDDR5, two ranks per channel, frequency ratio 4,
 `SequenceCtrl = 0x100f`, both PHY controllers. Slot numbers are decimal
@@ -1144,3 +1144,49 @@ used identically as a secondary check):
   passive delay: the first `MRR` flushes and re-arms the Rx-FIFO pipeline for
   `MRR` capture, so discard the first post-`RDC` `MRR` readback and sample
   `pos = 32` from the second `MRR` onward.
+
+## AN28 — Split `MRW` Launches, FIFO↔Comparator Alternation, `b7`/`b8` Lane Swizzle, and `MR31`/`MR32` Byte Mapping
+
+### Split four-slot `MRW`s and `MRW → CAS(WS_RD)` spacing
+
+- `MR20`, `MR33`, `MR34`, `MR31`, and `MR32` may be issued as separate
+  four-slot launches (`MRW-1` + `MRW-2` + `7b00 / 0400` 15-cycle `tMRW` NOP,
+  followed by `1 µs`) with identical effect to a combined 20-slot launch.
+- Only `tMRW` (already satisfied by the trailing `7b00 / 0400` NOP) is required
+  between the last `MRW` and `CAS(WS_RD)`; no additional synchronization
+  command is required.
+
+### Expected primary FIFO readback for a working single-rank `ff` `RDC` capture
+
+- With `MR20 = 0x02`, `MR33 = 0xff`, `MR34 = 0xff`, `MR31 = 0x00`,
+  `MR32 = 0x00`, `0x020041 | pstate = 1`, `0x020007 | pstate |= 0x0100`,
+  `0x01f00a = 1`, and a `0x02f0a0` pointer reset (`63 → 28`), a working `ff`
+  `RDC` capture produces **`0xff` across all four dbytes (`D0–D3`)** in the
+  active primary FIFO (`0x70/0x73`) capture window (`30–36` / `0–4`), whereas
+  `MR33 = MR34 = 0x00` produces **`0x00`** across all four dbytes.
+
+### Alternating FIFO and `b7`/`b8` comparator observations
+
+- **FIFO → Comparator**: clear `0x020007 | pstate &= 0xfeff`, wait 20 DFI
+  clocks, set `0x020041 | pstate = 0`, ensure `0x01f00a = 1`, ensure
+  `0x01<d><l>b5` is armed (`0x2801` rising / `0x1401` falling) and the pattern
+  generator is enabled (`0x07f060 = 0x0085`, `0x07f065 = 0x01ff`), and clear
+  sticky counters (`0x01f0bb = 0x03ff → 0x0000`). No `0x02f0a0` pulse or extra
+  `MRW` is required.
+- **Comparator → FIFO**: set `0x02002a | pstate = 1`, `0x020041 | pstate = 1`,
+  `0x020007 | pstate |= 0x0100`, and pulse `0x02f0a0` if resetting the write
+  pointer to `63`.
+
+### `b7`/`b8` lane indexing and `MR31`/`MR32` byte assignment
+
+- **`b7`/`b8` lane indices (`0x01<d><l>b7`, `l = 0..7`) are PHY lane indices
+  *before* `0x01<d>080..087` unswizzling** (the swizzle table maps PHY lane `l`
+  to logical DRAM DQ bit when recording results; on boards with identity
+  `0..7` swizzle, PHY lane `l` equals logical DQ bit `l`).
+- **JEDEC LPDDR5 `MR31`/`MR32` byte assignment**:
+  - **`MR31` (`MA = 0x1f`)**: lower byte **`DQ[7:0]`** (`D0` on ChA, `D2` on
+    ChB) — bit `i` (`0..7`) inverts `DQ[i]`.
+  - **`MR32` (`MA = 0x20`)**: upper byte **`DQ[15:8]`** (`D1` on ChA, `D3` on
+    ChB) — bit `i` (`0..7`) inverts `DQ[8 + i]`.
+  - (`MR40` `MA = 0x28` controls DMI inversion: `OP[0]` lower DMI, `OP[1]`
+    upper DMI.)

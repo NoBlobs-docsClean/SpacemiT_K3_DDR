@@ -3,7 +3,7 @@
 
 [Training behavior](07-training-behavior.md) · [ACSM encoding](appendix-acsm-encoding.md) · [Index](README.md)
 
-# WrLvl and RDC at 6400 MT/s (AK1, AJ2, AL1, AM1, AN1–AN26)
+# WrLvl and RDC at 6400 MT/s (AK1, AJ2, AL1, AM1, AN1–AN27)
 
 K3, 16 GB LPDDR5, two ranks per channel, frequency ratio 4,
 `SequenceCtrl = 0x100f`, both PHY controllers. Slot numbers are decimal
@@ -1100,3 +1100,47 @@ again after writing `0xff`:
   reset, and no FIFO reset is required between identical `RDC` bursts. With
   `0x01f00a = 1`, `RDC` writes into the same primary bank (`0x70/0x73`) window
   (`30–36` / `0–4`), and unlike `MRR`, drives all four dbytes (`D0–D3`).
+
+## AN27 — `MR16`/`MR20` Readability, Reversible `MR14` `MRW` Check, `0x020041`, and `RDC → MRR` Priming
+
+### Expected `MR16`, `MR20`, and FSP state after `RxEn`
+
+- **`MR16` (R/W)**: **`0x45`** (`VRCG = 1` | `FSP-OP = 1` | `FSP-WR = 1`) on
+  `D0`/`D2` of both ranks, confirming that both active operation (`FSP-OP`) and
+  write target (`FSP-WR`) are FSP1.
+- **`MR20` (`MA = 0x14`)**: programmed to `0x02` (differential `RDQS`) in FSP1,
+  but **`MR20` is Write-Only (`WO`) in JEDEC LPDDR5 (JESD209-5)** — no `MR20`
+  bits are guaranteed readable via `MRR` on this part (revising AN26's
+  suggestion to read `MR20` via `MRR`).
+
+### Reversible `MR14` sequence to verify `6400 MT/s` `MRW`s to active FSP
+
+Use **`MR14` (`MA = 0x0e`, `VrefDQ`, R/W, FSP-banked)** so CA timing is
+untouched (baseline at `6400 MT/s` is `0x28`; `MR12` baseline `0x27` can be
+used identically as a secondary check):
+
+1. Read baseline `v0` via `MRR(MR14)` (`S0 = 0x4718` R0 / `0x8718` R1,
+   `S1 = 0x0003`) at primary `pos = 32` on `D0`/`D2` (expected `0x28`).
+2. Issue high-speed `MRW(MR14, v0 ^ 0x01)` (`0x020042 = 0`, `0x020044 = 0`,
+   single rank, `7b00 / 0400` 15-cycle `tMRW` NOP) and wait **`1 µs`** (covers
+   `tMRW` and `tVREFDQ`).
+3. Read `MRR(MR14)` at primary `pos = 32` on `D0`/`D2`: expect **`v0 ^ 0x01`**
+   (`0x29`).
+4. Restore with high-speed `MRW(MR14, v0)` + **`1 µs`** wait, then read
+   `MRR(MR14)`: expect **`v0`** (`0x28`).
+
+### `0x020041` for `RDC` FIFO capture vs normal `RdDQS`
+
+- Keep **`0x020041 | pstate = 1`** (along with `0x02002a | pstate = 1` and
+  `0x020007 | pstate |= 0x0100`) for Rx-FIFO (`0x70..74`) capture, whether via
+  `MRR` or `RDC`.
+- Restore **`0x020041 | pstate = 0`** and **`0x020007 | pstate &= 0xfeff`**
+  (followed by 20 DFI clocks) for normal `1D RdDQS` (`b7`/`b8` comparator).
+
+### `RDC → MRR` transition requires a priming command
+
+- Switching from `RDC` (`S1 = 0x0803`, `0x01f00a = 1`) to `MRR` (`S1 = 0x0003`,
+  `0x01f00a = 0`) requires **one priming (dummy) `MRR` command**, not merely a
+  passive delay: the first `MRR` flushes and re-arms the Rx-FIFO pipeline for
+  `MRR` capture, so discard the first post-`RDC` `MRR` readback and sample
+  `pos = 32` from the second `MRR` onward.
